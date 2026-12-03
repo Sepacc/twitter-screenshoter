@@ -16,6 +16,7 @@
   color: rgb(113, 118, 123);
   transition: color 0.2s ease;
   user-select: none;
+  flex-shrink: 0;
 }
 
 /* Hide tweet buttons completely when option is enabled in settings */
@@ -314,22 +315,44 @@ body.tw-hide-tweet-buttons .tw-screenshot-btn {
 }
 
 /* CLEAN CAPTURE MODE (Hides fixed bars, sticky headers, back button, and extra links during capture) */
-body.tw-screenshot-capturing header,
-body.tw-screenshot-capturing header[role="banner"],
 body.tw-screenshot-capturing [data-testid="TopNavBar"],
 body.tw-screenshot-capturing [data-testid="FloatingActionButton"],
 body.tw-screenshot-capturing [data-testid="pill-label"],
 body.tw-screenshot-capturing [data-testid="BottomBar"],
-body.tw-screenshot-capturing [data-testid="sidebarColumn"],
 body.tw-screenshot-capturing [data-testid="app-bar-back"],
 body.tw-screenshot-capturing button[aria-label="Back"],
 body.tw-screenshot-capturing div[aria-label="Back"],
+body.tw-screenshot-capturing form:has(textarea),
+body.tw-screenshot-capturing div:has(> form textarea),
+body.tw-screenshot-capturing div:has(> div > form textarea),
+body.tw-screenshot-capturing div.-mx-horizontal,
+body.tw-screenshot-capturing div[class*="border-divider"][class*="border-t"],
+body.tw-screenshot-capturing div[class*="border-divider"][class*="my-2"],
+body.tw-screenshot-capturing textarea[placeholder*="reply" i],
+body.tw-screenshot-capturing textarea[aria-label*="reply" i],
+body.tw-screenshot-capturing textarea[placeholder*="ответ" i],
+body.tw-screenshot-capturing textarea[aria-label*="ответ" i],
 body.tw-screenshot-capturing [data-testid="inline-reply-composer"],
+body.tw-screenshot-capturing [data-testid="tweetButtonInline"],
+body.tw-screenshot-capturing [data-media-upload-dropzone],
 body.tw-screenshot-capturing [data-testid="view-quotes"],
 body.tw-screenshot-capturing a[href*="/quotes"],
 body.tw-screenshot-capturing .tw-screenshot-btn,
+body.tw-screenshot-capturing div[role="group"] .tw-screenshot-btn,
 body.tw-screenshot-capturing .tw-screenshot-menu,
 body.tw-screenshot-capturing .tw-screenshot-toast-container,
+body.tw-screenshot-capturing .harvester,
+body.tw-screenshot-capturing [data-testid="harvester-button"],
+body.tw-screenshot-capturing [data-harvest-ref],
+body.tw-screenshot-capturing [aria-label*="Media Harvest" i],
+body.tw-screenshot-capturing [data-testid*="download" i],
+body.tw-screenshot-capturing [class*="tmd-down" i],
+body.tw-screenshot-capturing .tmd-down,
+body.tw-screenshot-capturing .tw-download-btn,
+body.tw-screenshot-capturing div[role="group"] [aria-label*="Download" i],
+body.tw-screenshot-capturing div[role="group"] [aria-label*="Скачать" i],
+body.tw-screenshot-capturing div[role="group"] [title*="Download" i],
+body.tw-screenshot-capturing div[role="group"] [title*="Скачать" i],
 body.tw-screenshot-capturing button[data-testid*="follow"],
 body.tw-screenshot-capturing [data-testid*="-follow"],
 body.tw-screenshot-capturing button[data-testid*="subscribe"],
@@ -339,25 +362,57 @@ body.tw-screenshot-capturing [data-testid*="subscription"],
 body.tw-screenshot-capturing a[href*="/creator-subscriptions"],
 body.tw-screenshot-capturing [data-testid*="grok"],
 body.tw-screenshot-capturing [data-testid*="Grok"],
+body.tw-screenshot-capturing [data-icon="icon-logo-grok"],
+body.tw-screenshot-capturing button[aria-label="Explain this post"],
 body.tw-screenshot-capturing a[href*="/i/grok"],
+body.tw-screenshot-capturing button[aria-label="Follow"],
+body.tw-screenshot-capturing button[aria-label*="Follow @" i],
 body.tw-screenshot-capturing button[aria-label*="More"]:not(div[role="group"] *),
 body.tw-screenshot-capturing button[aria-label*="Ещё"]:not(div[role="group"] *),
 body.tw-screenshot-capturing [data-testid="caret"] {
   display: none !important;
 }
 
-body.tw-screenshot-capturing div[role="group"] button,
-body.tw-screenshot-capturing div[role="group"] [role="button"] {
-  display: inline-flex !important;
+body.tw-screenshot-capturing article {
+  visibility: visible !important;
+  opacity: 1 !important;
 }
 
-/* Hide scrollbars during capture */
-body.tw-screenshot-capturing {
-  scrollbar-width: none !important;
-  overflow-y: scroll !important;
+/* Disable hover, active and faint background tints during capture to prevent split-tone backgrounds */
+body.tw-screenshot-capturing,
+body.tw-screenshot-capturing * {
+  pointer-events: none !important;
 }
-body.tw-screenshot-capturing::-webkit-scrollbar {
+
+body.tw-screenshot-capturing .hover\:bg-hover-faint,
+body.tw-screenshot-capturing .hover\:bg-hover-faint:hover,
+body.tw-screenshot-capturing .hover\:bg-hover-subtle:hover,
+body.tw-screenshot-capturing [class*="hover:bg-"]:hover,
+body.tw-screenshot-capturing [class*="hover:bg-"]:active,
+body.tw-screenshot-capturing [data-testid="cellInnerDiv"]:hover,
+body.tw-screenshot-capturing [data-testid="tweet"]:hover,
+body.tw-screenshot-capturing article:hover,
+body.tw-screenshot-capturing div:has(> article):hover,
+body.tw-screenshot-capturing div.cursor-pointer:hover {
+  background-color: transparent !important;
+}
+
+/* Hide scrollbars across html, body, and inner scrollers during capture */
+html.tw-screenshot-capturing,
+html.tw-screenshot-capturing body,
+html.tw-screenshot-capturing *,
+body.tw-screenshot-capturing,
+body.tw-screenshot-capturing * {
+  scrollbar-width: none !important;
+}
+html.tw-screenshot-capturing::-webkit-scrollbar,
+html.tw-screenshot-capturing body::-webkit-scrollbar,
+html.tw-screenshot-capturing *::-webkit-scrollbar,
+body.tw-screenshot-capturing::-webkit-scrollbar,
+body.tw-screenshot-capturing *::-webkit-scrollbar {
   display: none !important;
+  width: 0 !important;
+  height: 0 !important;
 }
 
 /* Floating Toast / Notification UI */
@@ -618,11 +673,20 @@ body.tw-screenshot-capturing::-webkit-scrollbar {
 
 /* Hide third-party extension badges and injected buttons during capture */
 .tw-screenshot-capturing .xt-list-badge,
-.tw-screenshot-capturing [class*="xt-"],
-.tw-screenshot-capturing [id*="xt-"],
-.tw-screenshot-capturing [data-matched-key],
 .tw-screenshot-capturing .xt-profile-badge,
-.tw-screenshot-capturing [class*="badge-arts-bookmark"] {
+.tw-screenshot-capturing [class^="xt-badge-"],
+.tw-screenshot-capturing [class*=" xt-badge-"],
+.tw-screenshot-capturing [class^="xt-list-"],
+.tw-screenshot-capturing [class*=" xt-list-"],
+.tw-screenshot-capturing [class^="xt-usercell-"],
+.tw-screenshot-capturing [class*=" xt-usercell-"],
+.tw-screenshot-capturing #xt-badge-popover,
+.tw-screenshot-capturing [data-matched-key],
+.tw-screenshot-capturing [class*="badge-arts-bookmark"],
+.tw-screenshot-capturing .harvester,
+.tw-screenshot-capturing [data-testid="harvester-button"],
+.tw-screenshot-capturing [data-harvest-ref],
+.tw-screenshot-capturing .tw-screenshot-btn {
   display: none !important;
 }
 

@@ -95,12 +95,15 @@
       toastExpUpdatedSub: 'Please refresh the page (press F5)',
       toastRecAlready: 'Recording in progress',
       toastRecAlreadySub: 'Please wait for current recording to finish',
+      toastCapAlready: 'Capture in progress',
+      toastCapAlreadySub: 'Please wait for current capture to finish',
       toastVidNotFound: 'Video not found',
       toastVidNotFoundSub: 'No playable media in post',
       toastPrepRec: 'Preparing recording...',
       toastRenderingThread: (n) => `Rendering dialog thread (${n} posts)...`,
       toastRenderingHiRes: (s) => `Rendering in high resolution (${s}x)...`,
       toastSnapshot: 'Capturing post layout',
+      toastSyncingMedia: 'Preparing media & video playback...',
       toastRecording: 'Recording video...',
       toastFinalizing: 'Finalizing recording...',
       toastConvertingMp4: 'Converting to MP4...',
@@ -196,12 +199,15 @@
       toastExpUpdatedSub: 'Пожалуйста, обновите страницу (нажмите F5)',
       toastRecAlready: 'Запись уже идёт',
       toastRecAlreadySub: 'Пожалуйста, дождитесь окончания текущей записи',
+      toastCapAlready: 'Скриншот уже создаётся',
+      toastCapAlreadySub: 'Пожалуйста, дождитесь завершения текущего захвата',
       toastVidNotFound: 'Видео не найдено',
       toastVidNotFoundSub: 'В посте нет воспроизводимого медиафайла',
       toastPrepRec: 'Подготовка записи...',
       toastRenderingThread: (n) => `Рендеринг ветки диалога (${n} поста)...`,
       toastRenderingHiRes: (s) => `Рендеринг в высоком разрешении (${s}x)...`,
       toastSnapshot: 'Снимок оформления поста',
+      toastSyncingMedia: 'Подготовка медиа и воспроизведения...',
       toastRecording: 'Запись видео...',
       toastFinalizing: 'Завершение записи...',
       toastConvertingMp4: 'Конвертация в MP4...',
@@ -315,11 +321,84 @@
   // Helper: Sleep
   const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
+  // Universal safe wrapper for chrome.runtime.sendMessage with timeout guarantee
+  function sendBackgroundMessage(msg, timeoutMs = 5000) {
+    return new Promise((resolve) => {
+      let resolved = false;
+      const timer = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          resolve({ success: false, error: 'Background message timed out' });
+        }
+      }, timeoutMs);
+
+      try {
+        if (!chrome.runtime?.id) {
+          clearTimeout(timer);
+          return resolve({ success: false, error: 'Extension context invalidated' });
+        }
+        chrome.runtime.sendMessage(msg, (res) => {
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timer);
+            const err = chrome.runtime.lastError;
+            if (err) {
+              resolve({ success: false, error: err.message });
+            } else {
+              resolve(res || { success: false });
+            }
+          }
+        });
+      } catch (e) {
+        if (!resolved) {
+          resolved = true;
+          clearTimeout(timer);
+          resolve({ success: false, error: e?.message || String(e) });
+        }
+      }
+    });
+  }
+
+  // Universal Tweet Element Selectors (supports legacy React Native for Web and new 2026 Tailwind/Base UI layout)
+  function getAllTweetElements(root = document) {
+    const legacy = Array.from(root.querySelectorAll('article[data-testid="tweet"]'));
+    if (legacy.length > 0) return legacy;
+
+    const allArticles = Array.from(root.querySelectorAll('article'));
+    return allArticles.filter(art => {
+      const parentArt = art.parentElement && art.parentElement.closest('article');
+      if (parentArt) {
+        const quoteCard = findQuoteCard(parentArt);
+        if (quoteCard && (quoteCard === art || quoteCard.contains(art))) {
+          return false;
+        }
+        const ownBar = findTweetActionBar(art);
+        if (!ownBar) return false;
+        const parentBar = findTweetActionBar(parentArt);
+        if (parentBar && ownBar && parentBar.contains(ownBar)) {
+          return false;
+        }
+      }
+      return !!(
+        findTweetActionBar(art) ||
+        art.querySelector('.x-middot-group') ||
+        art.querySelector('a[href*="/status/"]')
+      );
+    });
+  }
+
+  function findClosestTweet(el) {
+    if (!el) return null;
+    const legacy = el.closest('article[data-testid="tweet"]');
+    if (legacy) return legacy;
+    return el.closest('article');
+  }
+
   // Find best target tweet in viewport for popup quick actions
   function findBestVisibleTweet() {
     const match = window.location.pathname.match(/\/status\/(\d+)/);
     const pageStatusId = match ? match[1] : null;
-    const tweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+    const tweets = getAllTweetElements();
     if (tweets.length === 0) return null;
     if (pageStatusId) {
       const focal = tweets.find(t => isTargetFocalTweet(t, pageStatusId));
@@ -342,20 +421,25 @@
   // Handle quick capture actions from extension popup
   chrome.runtime.onMessage.addListener((req, sender, sendResponse) => {
     if (req && req.action === 'triggerCapture') {
+      if (req.settings) {
+        config = { ...config, ...req.settings };
+      }
       const targetTweet = findBestVisibleTweet();
       if (!targetTweet) {
         showToast({ title: t('toastVidNotFound'), subtitle: 'No tweet found in view', error: true, duration: 4000 });
         sendResponse({ success: false });
         return true;
       }
-      if (req.mode === 'single') {
-        captureTweet(targetTweet, isQuoteTweet(targetTweet));
-      } else if (req.mode === 'thread') {
-        captureThread(targetTweet);
-      } else if (req.mode === 'video') {
-        recordTweetVideo(targetTweet, { withThreadContext: false });
-      }
       sendResponse({ success: true });
+      setTimeout(() => {
+        if (req.mode === 'single') {
+          captureTweet(targetTweet, isQuoteTweet(targetTweet));
+        } else if (req.mode === 'thread') {
+          captureThread(targetTweet);
+        } else if (req.mode === 'video') {
+          recordTweetVideo(targetTweet, { withThreadContext: false });
+        }
+      }, 120);
       return true;
     }
   });
@@ -365,16 +449,20 @@
     if (!tweetEl) return false;
     if (tweetEl.querySelector('[data-testid="quoteTweetCard"]')) return true;
 
+    // In 2026 layout: multiple middot groups indicate a quoted post
+    const middots = tweetEl.querySelectorAll('.x-middot-group');
+    if (middots.length > 1) return true;
+
     const userNames = tweetEl.querySelectorAll('[data-testid="User-Name"]');
     if (userNames.length > 1) return true;
 
-    const quoteLinks = tweetEl.querySelectorAll('div[role="link"], div[tabindex="0"][role="link"]');
+    const quoteLinks = tweetEl.querySelectorAll('div[role="link"], div[tabindex="0"][role="link"], div.rounded-2xl.border, div.border-normal');
     for (const ql of quoteLinks) {
-      if (ql.querySelector('[data-testid="User-Name"]')) return true;
+      if (ql.querySelector('.x-middot-group, [data-testid="User-Name"]')) return true;
     }
 
-    const tweetTexts = tweetEl.querySelectorAll('[data-testid="tweetText"]');
-    if (tweetTexts.length > 1) return true;
+    const tweetTexts = tweetEl.querySelectorAll('[data-testid="tweetText"], .whitespace-pre-wrap');
+    if (tweetTexts.length > 1 && tweetEl.querySelector('article')) return true;
 
     return false;
   }
@@ -387,7 +475,21 @@
     const explicitCard = tweetEl.querySelector('[data-testid="quoteTweetCard"]');
     if (explicitCard) return explicitCard;
 
-    // 2. Look for role="link" container that contains a second User-Name (quoted tweet author)
+    // 2. In 2026 layout: find container holding the second .x-middot-group
+    const middots = tweetEl.querySelectorAll('.x-middot-group');
+    if (middots.length > 1) {
+      const secondAuthor = middots[1];
+      let cur = secondAuthor;
+      while (cur && cur !== tweetEl) {
+        if (cur.getAttribute('role') === 'link' || (cur.classList && (cur.classList.contains('rounded-2xl') || cur.classList.contains('border-normal')))) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return secondAuthor.parentElement;
+    }
+
+    // 3. Look for role="link" container that contains a second User-Name (quoted tweet author)
     const userNames = tweetEl.querySelectorAll('[data-testid="User-Name"]');
     if (userNames.length > 1) {
       const secondAuthor = userNames[1];
@@ -440,14 +542,19 @@
       return false;
     }
 
-    // Must contain at least one standard tweet action button
+    // 2026 layout action buttons / engagement indicators (exclude media links like data-engagement-action="media")
+    if (group.querySelector('[data-engagement-action]:not([data-engagement-action="media"]), .x-engagement-button, [data-icon*="reply"], [data-icon*="repost"], [data-icon*="heart"], [data-icon*="bookmark"]')) {
+      return true;
+    }
+
+    // Must contain at least one standard tweet action button (legacy)
     const hasActionBtn = group.querySelector(
       '[data-testid="reply"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="bookmark"], [data-testid="removeBookmark"]'
     );
     if (hasActionBtn) return true;
 
     // Fallback: check buttons with action bar aria-labels
-    const ariaButtons = group.querySelectorAll('button, div[role="button"], a[role="button"]');
+    const ariaButtons = group.querySelectorAll('button, div[role="button"], a[role="button"], a.x-link');
     for (const b of ariaButtons) {
       const bAria = (b.getAttribute('aria-label') || '').toLowerCase();
       if (
@@ -476,20 +583,17 @@
       return candidates[candidates.length - 1];
     }
 
-    // 2. Fallback: find any reply, retweet, or like button in the tweet (not in quote card)
-    // and find its closest role="group" container
+    // 2. Fallback: find any reply, retweet, or like button in the tweet (not in quote card and not media)
+    // and find its closest role="group" container strictly within tweetEl
     const actionButtons = tweetEl.querySelectorAll(
-      '[data-testid="reply"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="bookmark"], [data-testid="removeBookmark"]'
+      '[data-engagement-action]:not([data-engagement-action="media"]), .x-engagement-button, [data-testid="reply"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="bookmark"], [data-testid="removeBookmark"]'
     );
     for (let i = actionButtons.length - 1; i >= 0; i--) {
       const btn = actionButtons[i];
       if (quoteCard && quoteCard.contains(btn)) continue;
       const grp = btn.closest('div[role="group"]');
-      if (grp && (!quoteCard || !quoteCard.contains(grp))) {
+      if (grp && tweetEl.contains(grp) && (!quoteCard || !quoteCard.contains(grp))) {
         return grp;
-      }
-      if (btn.parentElement && (!quoteCard || !quoteCard.contains(btn.parentElement))) {
-        return btn.parentElement;
       }
     }
 
@@ -527,7 +631,7 @@
     const naturalH = quoteCard.offsetHeight || 300;
 
     if (mode === 'text') {
-      const tweetText = quoteCard.querySelector('[data-testid="tweetText"]');
+      const tweetText = quoteCard.querySelector('[data-testid="tweetText"], .whitespace-pre-wrap');
       if (tweetText) {
         const cardRect = quoteCard.getBoundingClientRect();
         const textRect = tweetText.getBoundingClientRect();
@@ -536,7 +640,7 @@
 
         // Hide media elements below the text
         const mediaInsideQuote = quoteCard.querySelectorAll(
-          '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="card.wrapper"], [data-testid="tweetPhotoContainer"], [data-testid="tweet-photo"]'
+          '[data-testid="tweetPhoto"], [data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="card.wrapper"], [data-testid="tweetPhotoContainer"], [data-testid="tweet-photo"], [data-engagement-action="media"], [data-slot="xds-context-menu-trigger"]'
         );
         for (const m of mediaInsideQuote) {
           const prevDisp = m.style.display;
@@ -546,7 +650,7 @@
 
         const imgs = quoteCard.querySelectorAll('img');
         for (const img of imgs) {
-          if (!img.closest('[data-testid*="Avatar"], [data-testid="User-Name"], [data-testid*="avatar"]')) {
+          if (!img.closest('[data-testid*="Avatar"], [data-testid="User-Name"], [data-testid*="avatar"], .x-avatar, [data-post-avatar]')) {
             const prevDisp = img.style.display;
             img.style.setProperty('display', 'none', 'important');
             restores.push(() => { img.style.display = prevDisp; });
@@ -598,7 +702,25 @@
   function getAuthorHandle(tweetEl) {
     if (!tweetEl) return '';
 
-    // 1. Check data-testid="User-Name"
+    // 1. Check 2026 layout .x-middot-group
+    const middot = tweetEl.querySelector('.x-middot-group');
+    if (middot) {
+      for (const el of middot.querySelectorAll('span, a')) {
+        const t = (el.textContent || '').trim();
+        const m = t.match(/^@([a-zA-Z0-9_]{1,15})$/);
+        if (m) return m[1].toLowerCase();
+      }
+      const links = middot.querySelectorAll('a[href]');
+      for (const a of links) {
+        const href = a.getAttribute('href') || '';
+        const part = href.replace(/^https?:\/\/[^\/]+/, '').split('/')[1];
+        if (part && !['home', 'explore', 'notifications', 'messages', 'i', 'compose'].includes(part.toLowerCase())) {
+          return part.replace(/[@]/g, '').toLowerCase();
+        }
+      }
+    }
+
+    // 2. Check legacy data-testid="User-Name"
     const userNameBlock = tweetEl.querySelector('[data-testid="User-Name"]');
     if (userNameBlock) {
       const link = userNameBlock.querySelector('a[href^="/"]');
@@ -614,23 +736,62 @@
       if (match && match[1]) return match[1].toLowerCase();
     }
 
-    // 2. Avatar link
-    const avatarLink = tweetEl.querySelector('div[data-testid^="UserAvatar"] a[href^="/"]');
+    // 3. Avatar link (both 2026 and legacy)
+    const avatarLink = tweetEl.querySelector('.x-avatar a[href], [data-post-avatar] a[href], div[data-testid^="UserAvatar"] a[href^="/"]');
     if (avatarLink) {
-      const parts = (avatarLink.getAttribute('href') || '').split('/');
+      const parts = (avatarLink.getAttribute('href') || '').replace(/^https?:\/\/[^\/]+/, '').split('/');
       if (parts[1]) return parts[1].replace(/[@]/g, '').toLowerCase();
     }
 
-    // 3. Fallback to general user link
-    const userLink = tweetEl.querySelector('a[href^="/"][role="link"]');
+    // 4. Fallback to general user link
+    const userLink = tweetEl.querySelector('a[href^="/"][role="link"], a.x-link[href^="https://x.com/"]');
     if (userLink) {
-      const parts = (userLink.getAttribute('href') || '').split('/');
-      if (parts[1] && !['status', 'home', 'explore'].includes(parts[1].toLowerCase())) {
+      const parts = (userLink.getAttribute('href') || '').replace(/^https?:\/\/[^\/]+/, '').split('/');
+      if (parts[1] && !['status', 'home', 'explore', 'i'].includes(parts[1].toLowerCase())) {
         return parts[1].replace(/[@]/g, '').toLowerCase();
       }
     }
 
     return getPageAuthorHandle();
+  }
+
+  // Get tweet's own status ID from its primary permalink (excluding quotes and mentions)
+  function getTweetOwnStatusId(tweetEl) {
+    if (!tweetEl) return null;
+    const quoteCard = findQuoteCard(tweetEl);
+
+    // 1. In 2026 layout: check timestamp permalink inside primary .x-middot-group
+    const middots = tweetEl.querySelectorAll('.x-middot-group');
+    for (const mg of middots) {
+      if (quoteCard && quoteCard.contains(mg)) continue;
+      const sLink = mg.querySelector('a[href*="/status/"]');
+      if (sLink) {
+        const m = (sLink.getAttribute('href') || '').match(/\/status\/(\d+)/);
+        if (m && m[1]) return m[1];
+      }
+    }
+
+    // 2. Legacy time link is the tweet's own primary timestamp permalink
+    const times = tweetEl.querySelectorAll('time');
+    for (const timeEl of times) {
+      if (quoteCard && quoteCard.contains(timeEl)) continue;
+      const timeLink = timeEl.closest('a[href*="/status/"]');
+      if (timeLink) {
+        const m = (timeLink.getAttribute('href') || '').match(/\/status\/(\d+)/);
+        if (m && m[1]) return m[1];
+      }
+    }
+
+    // 3. Direct status link in tweet (excluding photo, analytics, quotes)
+    const links = tweetEl.querySelectorAll('a[href*="/status/"]');
+    for (const link of links) {
+      if (quoteCard && quoteCard.contains(link)) continue;
+      const href = link.getAttribute('href') || '';
+      if (href.includes('/photo/') || href.includes('/analytics') || href.includes('/quotes')) continue;
+      const m = href.match(/\/status\/(\d+)/);
+      if (m && m[1]) return m[1];
+    }
+    return null;
   }
 
   // Get author, ID and date for clean naming (<handle>-<tweetId>-<date>)
@@ -641,32 +802,9 @@
 
     try {
       // 1. Time link is the tweet's own primary timestamp permalink
-      const timeEl = tweetEl.querySelector('time');
-      if (timeEl) {
-        const timeLink = timeEl.closest('a[href*="/status/"]');
-        if (timeLink) {
-          const m = timeLink.getAttribute('href').match(/\/status\/(\d+)/);
-          if (m && m[1]) tweetId = m[1];
-        }
-      }
+      tweetId = getTweetOwnStatusId(tweetEl) || '';
 
-      // 2. Fallback: check status links outside quote card and tweet text
-      if (!tweetId) {
-        const quoteCard = findQuoteCard(tweetEl);
-        const tweetText = tweetEl.querySelector('[data-testid="tweetText"]');
-        const statusLinks = Array.from(tweetEl.querySelectorAll('a[href*="/status/"]'));
-        for (const sl of statusLinks) {
-          if (quoteCard && quoteCard.contains(sl)) continue;
-          if (tweetText && tweetText.contains(sl)) continue;
-          const m = sl.getAttribute('href').match(/\/status\/(\d+)/);
-          if (m && m[1]) {
-            tweetId = m[1];
-            break;
-          }
-        }
-      }
-
-      // 3. Fallback to page status match if this is focal tweet or still missing
+      // 2. Fallback to page status match if this is focal tweet or still missing
       if (!tweetId) {
         const pageStatusMatch = window.location.pathname.match(/\/status\/(\d+)/);
         if (pageStatusMatch && pageStatusMatch[1]) tweetId = pageStatusMatch[1];
@@ -679,20 +817,38 @@
       tweetId = Date.now().toString();
     }
 
+    // 1. First priority: Extract timestamp directly from Twitter Snowflake ID (mathematically exact)
     try {
-      const times = Array.from(tweetEl.querySelectorAll('time'));
-      const targetTimeEl = times.length > 0 ? times[times.length - 1] : null;
-      const dt = targetTimeEl?.getAttribute('datetime');
-      if (dt) {
-        const d = new Date(dt);
+      if (/^\d{10,22}$/.test(tweetId)) {
+        const snowflakeMs = Number((BigInt(tweetId) >> 22n) + 1288834974657n);
+        const d = new Date(snowflakeMs);
         if (!isNaN(d.getTime())) {
-          const y = d.getFullYear();
-          const m = String(d.getMonth() + 1).padStart(2, '0');
-          const day = String(d.getDate()).padStart(2, '0');
+          const y = d.getUTCFullYear();
+          const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+          const day = String(d.getUTCDate()).padStart(2, '0');
           dateStr = `${y}${m}${day}`;
         }
       }
     } catch (e) {}
+
+    // 2. Legacy fallback: <time datetime="..."> (only if Snowflake ID didn't yield a date, excluding quote cards)
+    if (!dateStr) {
+      try {
+        const quoteCard = findQuoteCard(tweetEl);
+        const times = Array.from(tweetEl.querySelectorAll('time')).filter(tm => !quoteCard || !quoteCard.contains(tm));
+        const targetTimeEl = times.length > 0 ? times[times.length - 1] : null;
+        const dt = targetTimeEl?.getAttribute('datetime');
+        if (dt) {
+          const d = new Date(dt);
+          if (!isNaN(d.getTime())) {
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            dateStr = `${y}${m}${day}`;
+          }
+        }
+      } catch (e) {}
+    }
 
     if (!dateStr) {
       const now = new Date();
@@ -708,23 +864,34 @@
   // Check if a tweet is the target/focal post of the opened URL
   function isTargetFocalTweet(tweetEl, pageStatusId) {
     if (!tweetEl) return false;
-    if (isMainOpenedPost(tweetEl)) return true;
-    if (pageStatusId) {
-      const links = tweetEl.querySelectorAll(`a[href*="/status/${pageStatusId}"]`);
-      for (const link of links) {
-        const insideQuote = link.closest('div[role="link"], div[tabindex="0"][role="link"]');
-        if (!insideQuote || link.querySelector('time') || link.closest('[data-testid="User-Name"]')) {
-          return true;
-        }
+    const match = window.location.pathname.match(/\/status\/(\d+)/);
+    const targetStatusId = pageStatusId || (match ? match[1] : null);
+    if (!targetStatusId) return false;
+
+    const ownId = getTweetOwnStatusId(tweetEl);
+    if (ownId) {
+      return ownId === targetStatusId;
+    }
+
+    const links = tweetEl.querySelectorAll(`a[href*="/status/${targetStatusId}"]`);
+    const quoteCard = findQuoteCard(tweetEl);
+    const tweetText = tweetEl.querySelector('[data-testid="tweetText"], .whitespace-pre-wrap');
+    for (const link of links) {
+      if (quoteCard && quoteCard.contains(link)) continue;
+      if (tweetText && tweetText.contains(link)) continue;
+      const insideQuote = link.closest('div[role="link"], div[tabindex="0"][role="link"]');
+      if (!insideQuote || link.querySelector('time') || link.closest('[data-testid="User-Name"], .x-middot-group')) {
+        return true;
       }
     }
-    return false;
+
+    return isMainOpenedPost(tweetEl);
   }
 
   // Count how many tweets are in the conversation thread on the page
   function countThreadTweets() {
     const composer = document.querySelector('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], [placeholder*="reply"], [placeholder*="ответ"]');
-    const allTweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+    const allTweets = getAllTweetElements();
     if (allTweets.length === 0) return 1;
 
     if (composer) {
@@ -795,8 +962,16 @@
   }, { capture: true });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activeMenu) {
-      closeActiveMenu();
+    if (e.key === 'Escape') {
+      if (activeMenu) {
+        closeActiveMenu();
+      }
+      const modals = document.querySelectorAll('.tw-modal-overlay');
+      for (const modal of modals) {
+        const vid = modal.querySelector('video');
+        if (vid) vid.pause();
+        modal.remove();
+      }
     }
   });
 
@@ -841,7 +1016,7 @@
       const allVideos = document.querySelectorAll('video');
       const tRect = tweetEl.getBoundingClientRect();
       for (const vid of allVideos) {
-        const otherTweet = vid.closest('article[data-testid="tweet"]');
+        const otherTweet = findClosestTweet(vid);
         if (otherTweet && otherTweet !== tweetEl) continue;
 
         const vRect = vid.getBoundingClientRect();
@@ -884,9 +1059,20 @@
     if (!vEl) return null;
     const byTestId = vEl.closest('[data-testid="videoComponent"], [data-testid="videoPlayer"]');
     if (byTestId && tweetEl && tweetEl.contains(byTestId)) return byTestId;
+
+    // 2026 Tailwind layout: search for [data-press-control] container or outer rounded media wrapper
+    const pressCtrl = vEl.closest('[data-press-control]');
+    if (pressCtrl && pressCtrl.parentElement && tweetEl && tweetEl.contains(pressCtrl.parentElement)) {
+      return pressCtrl.parentElement;
+    }
+    const outerMediaCard = vEl.closest('.rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl, [class*="rounded-"][class*="overflow-hidden"]');
+    if (outerMediaCard && tweetEl && tweetEl.contains(outerMediaCard) && !outerMediaCard.matches('article')) {
+      return outerMediaCard;
+    }
+
     if (tweetEl) {
-      const inTweet = tweetEl.querySelector('[data-testid="videoComponent"], [data-testid="videoPlayer"]');
-      if (inTweet && inTweet.contains(vEl)) return inTweet;
+      const inTweet = tweetEl.querySelector('[data-testid="videoComponent"], [data-testid="videoPlayer"], [data-press-control]');
+      if (inTweet && inTweet.contains(vEl)) return inTweet.parentElement || inTweet;
     }
     let cur = vEl.parentElement;
     let best = null;
@@ -915,7 +1101,7 @@
         videoComp = cur;
       }
       if (cur.getAttribute('data-testid') === 'quoteTweetCard' ||
-          (cur.getAttribute('role') === 'link' && cur.querySelector && cur.querySelector('[data-testid="User-Name"]'))) {
+          (cur.getAttribute('role') === 'link' && cur.querySelector && cur.querySelector('[data-testid="User-Name"], .x-middot-group'))) {
         quoteCard = cur;
         break;
       }
@@ -950,7 +1136,7 @@
 
     // If Twitter shows a play button or unmounted video placeholder, click to mount <video>
     const playTrigger = tweetEl.querySelector(
-      '[data-testid="playButton"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"], div[aria-label*="Play"], div[aria-label*="Воспроизвести"], [data-testid="videoComponent"] [role="button"], [data-testid="videoPlayer"] [role="button"], [data-testid="videoComponent"], [data-testid="videoPlayer"]'
+      '[data-testid="playButton"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"], div[aria-label*="Play"], div[aria-label*="Воспроизвести"], [data-testid="videoComponent"] [role="button"], [data-testid="videoPlayer"] [role="button"], [data-testid="videoComponent"], [data-testid="videoPlayer"], button[data-slot="xds-button"][aria-label*="Play"], [data-icon="icon-player-play"], button[aria-label="Play"]'
     );
     if (playTrigger) {
       try {
@@ -984,22 +1170,22 @@
   }
 
   // Check if a tweet contains a video or video player component
-  function checkTweetHasVideo(tweetEl) {
+  function checkTweetHasVideo(tweetEl, { fast = false } = {}) {
     if (!tweetEl) return false;
     if (tweetEl.querySelector('video')) return true;
-    if (tweetEl.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="playButton"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"], div[aria-label*="Play"], div[aria-label*="Воспроизвести"]')) {
+    if (tweetEl.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="playButton"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"], div[aria-label*="Play"], div[aria-label*="Воспроизвести"], svg[data-icon="icon-player-play"], [data-icon*="player-play"], button[data-slot="xds-button"][aria-label*="Play"]')) {
       return true;
     }
-    const mediaContainer = tweetEl.querySelector('div[aria-label*="Embedded video"], div[aria-label*="Вложенное видео"]');
+    const mediaContainer = tweetEl.querySelector('div[aria-label*="Embedded video"], div[aria-label*="Вложенное видео"], [data-slot="xds-context-menu-trigger"], [data-press-control]');
     if (mediaContainer) return true;
-    if (findTweetVideo(tweetEl)) return true;
+    if (!fast && findTweetVideo(tweetEl)) return true;
     return false;
   }
 
   // Find closest ancestor tweet above tweetEl that contains a video
   function findAncestorWithVideo(tweetEl) {
     if (!tweetEl) return null;
-    const allTweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+    const allTweets = getAllTweetElements();
     let targetIdx = allTweets.indexOf(tweetEl);
     if (targetIdx < 0) {
       targetIdx = allTweets.findIndex(t => t === tweetEl || t.contains(tweetEl));
@@ -1007,7 +1193,7 @@
     if (targetIdx <= 0) return null;
 
     for (let i = targetIdx - 1; i >= 0; i--) {
-      if (checkTweetHasVideo(allTweets[i])) {
+      if (checkTweetHasVideo(allTweets[i], { fast: true })) {
         return allTweets[i];
       }
     }
@@ -1018,8 +1204,8 @@
   function openScreenshotMenu(btn, tweetEl, isQuote) {
     closeActiveMenu();
 
-    const currentTweet = (btn && btn.closest('article[data-testid="tweet"]')) || tweetEl;
-    const allTweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+    const currentTweet = (btn && findClosestTweet(btn)) || tweetEl;
+    const allTweets = getAllTweetElements();
     let tweetIdx = allTweets.indexOf(currentTweet);
     if (tweetIdx < 0) {
       tweetIdx = allTweets.findIndex(t => t === currentTweet || t.contains(currentTweet));
@@ -1787,7 +1973,7 @@
   function drawSubtitlesOnCanvas(ctx, rawText, vx, vy, vw, vh) {
     if (!rawText) return;
 
-    const rawLines = rawText.split(/\r?\r\n/).map(l => l.trim()).filter(Boolean);
+    const rawLines = rawText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (rawLines.length === 0) return;
 
     ctx.save();
@@ -1967,6 +2153,7 @@
     if (!container) return () => {};
     const videos = Array.from(container.querySelectorAll('video'));
     const restores = videos.map(v => freezeSingleVideo(v));
+
     return () => {
       for (const r of restores) {
         try { r(); } catch (e) {}
@@ -2002,8 +2189,8 @@
     const hideEl = (el) => {
       if (!el || el.__tw_hidden) return;
       if (tweetEl && (el === tweetEl || el.contains(tweetEl))) return;
-      if (el.matches && el.matches('article[data-testid="tweet"]')) return;
-      if (el.querySelector && el.querySelector('article[data-testid="tweet"]')) return;
+      if (el.matches && (el.matches('article[data-testid="tweet"]') || el.matches('article'))) return;
+      if (el.querySelector && (el.querySelector('article[data-testid="tweet"]') || el.querySelector('article'))) return;
       el.__tw_hidden = true;
       const prevDisplay = el.style.display;
       el.style.setProperty('display', 'none', 'important');
@@ -2029,9 +2216,9 @@
       }
     }
 
-    // 2. Hide any sticky / fixed elements at the top of primaryColumn or body
+    // 2. Hide any sticky / fixed floating elements at the top of primaryColumn or body
     const stickyCandidates = document.querySelectorAll(
-      'header, header[role="banner"], [data-testid="TopNavBar"], [data-testid="FloatingActionButton"], [data-testid="pill-label"], [data-testid="BottomBar"], [data-testid="sidebarColumn"], [data-testid="primaryColumn"] > div > div'
+      '[data-testid="TopNavBar"], [data-testid="FloatingActionButton"], [data-testid="pill-label"], [data-testid="BottomBar"]'
     );
     for (const el of stickyCandidates) {
       const style = window.getComputedStyle(el);
@@ -2052,47 +2239,50 @@
       hideEl(container);
     }
 
-    // 4. Hide "Relevant" sorting dropdown and standalone reply composer
-    const composerButtons = document.querySelectorAll(
-      '[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"]'
+    // 4. Hide "Relevant" sorting dropdown, standalone reply composer and divider lines
+    const composerElements = document.querySelectorAll(
+      'form:has(textarea), div:has(> form textarea), div.-mx-horizontal, div[class*="border-divider"][class*="border-t"], [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], textarea[placeholder*="reply" i], textarea[aria-label*="reply" i], textarea[placeholder*="ответ" i], textarea[aria-label*="ответ" i], [data-media-upload-dropzone]'
     );
-    for (const cb of composerButtons) {
-      if (tweetEl && tweetEl.contains(cb)) continue;
-      const cell = cb.closest('[data-testid="cellInnerDiv"]');
-      if (cell && !cell.querySelector('article[data-testid="tweet"]') && (!tweetEl || !cell.contains(tweetEl))) {
-        hideEl(cell);
+    for (const ce of composerElements) {
+      const container = ce.closest('form, div.relative, [data-testid="cellInnerDiv"], li[data-index]') || ce;
+      if (container !== tweetEl && !container.contains(tweetEl)) {
+        hideEl(container);
       }
     }
 
     const sortElements = document.querySelectorAll('button, div[role="button"], span');
     for (const item of sortElements) {
-      if (item.closest('[data-testid="tweetText"]')) continue;
-      if (item.closest('[data-testid="User-Name"]')) continue;
-      if (isActionBarElement(item)) continue;
+      if (item.children.length > 2) continue;
       const t = (item.textContent || '').trim().toLowerCase();
       if (
-        t === 'relevant' || t === 'relevantv' || t === 'relevant v' ||
-        t.startsWith('relevant') || t === 'most relevant' || t.startsWith('most relevant') ||
-        t === 'сначала актуальные' || t.startsWith('сначала актуальные')
+        !t || t.length > 32 || !(
+          t === 'relevant' || t === 'relevantv' || t === 'relevant v' ||
+          t.startsWith('relevant') || t === 'most relevant' || t.startsWith('most relevant') ||
+          t === 'сначала актуальные' || t.startsWith('сначала актуальные')
+        )
       ) {
-        hideEl(item);
-        const cell = item.closest('[data-testid="cellInnerDiv"]');
-        if (cell && !cell.querySelector('article[data-testid="tweet"]') && (!tweetEl || !cell.contains(tweetEl))) {
-          hideEl(cell);
-        }
+        continue;
+      }
+      if (item.closest('[data-testid="tweetText"], .whitespace-pre-wrap')) continue;
+      if (item.closest('[data-testid="User-Name"], .x-middot-group')) continue;
+      if (isActionBarElement(item)) continue;
+      hideEl(item);
+      const cell = item.closest('[data-testid="cellInnerDiv"], li[data-index]');
+      if (cell && !cell.querySelector('article') && (!tweetEl || !cell.contains(tweetEl))) {
+        hideEl(cell);
       }
     }
 
-    // 5. Hide third-party extension badges (e.g. .xt-list-badge, .xt-profile-badge, [data-matched-key])
+    // 5. Hide our screenshot buttons, toasts/menus, third-party download buttons (Media Harvest, etc.) and extension badges
     const thirdPartyBadges = document.querySelectorAll(
-      '.xt-list-badge, [class*="xt-"], [id*="xt-"], [data-matched-key], .xt-profile-badge, [class*="badge-arts-bookmark"]'
+      '.tw-screenshot-btn, .tw-screenshot-menu, .tw-screenshot-toast-container, .harvester, [data-testid="harvester-button"], [data-harvest-ref], [aria-label*="Media Harvest" i], [data-testid*="download" i], [class*="tmd-down" i], .tmd-down, .tw-download-btn, div[role="group"] [aria-label*="Download" i], div[role="group"] [aria-label*="Скачать" i], div[role="group"] [title*="Download" i], div[role="group"] [title*="Скачать" i], .xt-list-badge, .xt-profile-badge, [class^="xt-badge-"], [class*=" xt-badge-"], [class^="xt-list-"], [class*=" xt-list-"], [class^="xt-usercell-"], [class*=" xt-usercell-"], #xt-badge-popover, [data-matched-key], [class*="badge-arts-bookmark"]'
     );
     for (const b of thirdPartyBadges) {
       hideEl(b);
     }
 
     // Hide extra badges inside user name containers (e.g. [In: memes])
-    const userNames = document.querySelectorAll('[data-testid="User-Name"]');
+    const userNames = document.querySelectorAll('[data-testid="User-Name"], .x-middot-group');
     for (const un of userNames) {
       const extraPills = un.querySelectorAll('span[class*="badge"], div[class*="badge"], span[style*="border"], a[style*="border"]');
       for (const p of extraPills) {
@@ -2128,27 +2318,52 @@
     for (const fb of pageFollowBtns) {
       hideEl(fb);
     }
-    const allPageButtons = document.querySelectorAll('article[data-testid="tweet"] button, article[data-testid="tweet"] div[role="button"], article[data-testid="tweet"] a[role="button"]');
+    const allPageButtons = document.querySelectorAll('article button, article div[role="button"], article a[role="button"]');
     for (const b of allPageButtons) {
-      if (isActionBarElement(b)) continue;
       const txt = (b.textContent || '').trim().toLowerCase();
       if (
-        txt === 'follow' || txt === 'читать' || txt === 'отслеживать' ||
-        txt === 'subscribe' || txt === 'подписаться' || txt === 'оформить подписку' ||
-        txt.startsWith('subscribe') || txt.startsWith('подписаться')
+        !txt || txt.length > 30 || !(
+          txt === 'follow' || txt === 'читать' || txt === 'отслеживать' ||
+          txt === 'subscribe' || txt === 'подписаться' || txt === 'оформить подписку' ||
+          txt.startsWith('subscribe') || txt.startsWith('подписаться')
+        )
       ) {
-        hideEl(b);
+        continue;
       }
+      if (isActionBarElement(b)) continue;
+      hideEl(b);
     }
 
     // Hide Grok buttons across the page
     const pageGrokBtns = document.querySelectorAll(
-      '[data-testid*="grok"], [data-testid*="Grok"], [aria-label*="Grok"], [aria-label*="grok"], [aria-label*="Грок"], a[href*="/i/grok"], button[aria-label*="Ask Grok"], button[aria-label*="Спросить Grok"]'
+      '[data-testid*="grok"], [data-testid*="Grok"], [aria-label*="Grok"], [aria-label*="grok"], [aria-label*="Грок"], [aria-label*="Explain this post"], [data-icon*="grok"], [data-icon="icon-logo-grok"], a[href*="/i/grok"], button[aria-label*="Ask Grok"], button[aria-label*="Спросить Grok"]'
     );
     for (const gb of pageGrokBtns) {
       const btn = gb.closest('button, [role="button"], a') || gb;
       hideEl(btn);
     }
+
+    // Disable hover and faint backgrounds across the page during capture to prevent split-tone seams
+    const hoverResetStyle = document.createElement('style');
+    hoverResetStyle.id = 'tw-capture-hover-reset';
+    hoverResetStyle.textContent = `
+      .hover\\:bg-hover-faint,
+      .hover\\:bg-hover-faint:hover,
+      .hover\\:bg-hover-subtle:hover,
+      [class*="hover:bg-"]:hover,
+      [class*="hover:bg-"]:active,
+      [data-testid="cellInnerDiv"]:hover,
+      [data-testid="tweet"]:hover,
+      article:hover,
+      div:has(> article):hover,
+      div.cursor-pointer:hover {
+        background-color: transparent !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(hoverResetStyle);
+    restores.push(() => {
+      hoverResetStyle.remove();
+    });
 
     return () => {
       for (const r of restores) {
@@ -2157,37 +2372,58 @@
     };
   }
 
-  // Fast and safe image loader using createImageBitmap with Image fallback
+  // Helper: Wait for style/layout/DOM changes to paint and commit to the GPU compositor before captureVisibleTab
+  async function waitForVisualCommit() {
+    void document.documentElement.offsetHeight;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await sleep(60);
+  }
+
+  // Safe image loader for data URLs and external URLs
   async function loadImage(url) {
     if (!url) throw new Error('Пустой URL изображения');
 
-    try {
-      const resp = await fetch(url);
-      const blob = await resp.blob();
-      const bitmap = await createImageBitmap(blob);
-      return bitmap;
-    } catch (e) {
-      return new Promise((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => resolve(img);
-        img.onerror = (err) => {
-          console.error('[Screenshoter] Image load failed:', err);
-          reject(new Error('Не удалось загрузить фрагмент изображения'));
-        };
-        img.src = url;
-      });
-    }
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = (err) => {
+        console.error('[Screenshoter] Image load failed:', err);
+        reject(new Error('Не удалось загрузить фрагмент изображения'));
+      };
+      img.src = url;
+    });
   }
 
   // Capture individual tweet element slices onto an HTML5 Canvas
-  async function captureSingleTweetCanvas(tweetEl, isQuote) {
+  async function captureSingleTweetCanvas(tweetEl, isQuote, options = {}) {
+    const {
+      uniformBounds = null,
+      inThread = false,
+      isThreadChild = false,
+      isThreadParent = false
+    } = (options || {});
+
+    if (!tweetEl || !tweetEl.isConnected || (tweetEl.getBoundingClientRect && tweetEl.getBoundingClientRect().width === 0)) {
+      tweetEl = findBestVisibleTweet() || document.querySelector('article') || tweetEl;
+    }
+
     // 1. Expand text
     await expandTruncatedText(tweetEl);
 
-    // 2. Scroll tweet into viewport to ensure it is rendered and measurable
-    tweetEl.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
-    await sleep(150);
+    // 2. Determine if tweet already fits fully inside viewport (fast-path, zero scroll distortion)
+    const vpH = window.innerHeight || document.documentElement.clientHeight;
+    let initialRect = tweetEl.getBoundingClientRect();
+    const fitsDirectly = (
+      initialRect.width > 50 &&
+      initialRect.height > 50 &&
+      initialRect.top >= 0 &&
+      initialRect.bottom <= vpH
+    );
+
+    if (!fitsDirectly) {
+      tweetEl.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+      await sleep(150);
+    }
 
     const localRestores = [];
     const hideLocal = (el) => {
@@ -2205,6 +2441,15 @@
       // Freeze any playing videos / GIFs in tweetEl so that slicing does not capture different timeline frames
       const unfreezeTweetVideos = await prepareAndFreezeVideos(tweetEl);
       localRestores.push(unfreezeTweetVideos);
+
+      // Hide any inline reply composer and divider lines inside this tweet (e.g. 2026 layout inline reply box)
+      const insideComposers = tweetEl.querySelectorAll(
+        'form:has(textarea), div:has(> form textarea), div.-mx-horizontal, div[class*="border-divider"][class*="border-t"], [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], textarea[placeholder*="reply" i], textarea[aria-label*="reply" i], textarea[placeholder*="ответ" i], textarea[aria-label*="ответ" i], [data-media-upload-dropzone]'
+      );
+      for (const ic of insideComposers) {
+        const cContainer = ic.closest('form, div.relative, div.-mx-horizontal, div.sm\\:flex') || ic;
+        hideLocal(cContainer);
+      }
 
       const quoteCard = findQuoteCard(tweetEl);
 
@@ -2231,7 +2476,8 @@
           'a[href*="/retweets"], a[href*="/likes"], a[href*="/quotes"]'
         );
         for (const link of statLinks) {
-          const row = link.closest('div[style*="flex"], div[class*="r-"]') || link;
+          const row = link.closest('div[style*="flex"], div[class*="r-"], div.mt-3') || link;
+          if (row === tweetEl || row.contains(tweetEl)) continue;
           // Never hide the row containing the post date and views
           if (row.querySelector('time') || row.closest('time')) {
             continue;
@@ -2262,22 +2508,22 @@
 
       // Hide Grok buttons in tweet header or action rows
       const grokBtns = tweetEl.querySelectorAll(
-        '[data-testid*="grok"], [data-testid*="Grok"], [aria-label*="Grok"], [aria-label*="grok"], [aria-label*="Грок"], a[href*="/i/grok"], button[aria-label*="Ask Grok"], button[aria-label*="Спросить Grok"]'
+        '[data-testid*="grok"], [data-testid*="Grok"], [aria-label*="Grok"], [aria-label*="grok"], [aria-label*="Грок"], [aria-label*="Explain this post"], [data-icon*="grok"], [data-icon="icon-logo-grok"], a[href*="/i/grok"], button[aria-label*="Ask Grok"], button[aria-label*="Спросить Grok"]'
       );
       for (const gb of grokBtns) {
         const btn = gb.closest('button, [role="button"], a') || gb;
         hideLocal(btn);
       }
 
-      // Hide third-party badges inside this tweet
+      // Hide our screenshot buttons, third-party download buttons (Media Harvest, etc.) and badges inside this tweet
       const tweetBadges = tweetEl.querySelectorAll(
-        '.xt-list-badge, [class*="xt-"], [id*="xt-"], [data-matched-key], .xt-profile-badge, [class*="badge-arts-bookmark"]'
+        '.tw-screenshot-btn, .harvester, [data-testid="harvester-button"], [data-harvest-ref], [aria-label*="Media Harvest" i], [data-testid*="download" i], [class*="tmd-down" i], .tmd-down, .tw-download-btn, div[role="group"] [aria-label*="Download" i], div[role="group"] [aria-label*="Скачать" i], div[role="group"] [title*="Download" i], div[role="group"] [title*="Скачать" i], .xt-list-badge, .xt-profile-badge, [class^="xt-badge-"], [class*=" xt-badge-"], [class^="xt-list-"], [class*=" xt-list-"], [class^="xt-usercell-"], [class*=" xt-usercell-"], #xt-badge-popover, [data-matched-key], [class*="badge-arts-bookmark"]'
       );
       for (const b of tweetBadges) {
         hideLocal(b);
       }
 
-      const tweetUserName = tweetEl.querySelector('[data-testid="User-Name"]');
+      const tweetUserName = tweetEl.querySelector('[data-testid="User-Name"], .x-middot-group');
       if (tweetUserName) {
         const extraPills = tweetUserName.querySelectorAll('span[class*="badge"], div[class*="badge"], span[style*="border"], a[style*="border"]');
         for (const p of extraPills) {
@@ -2306,8 +2552,83 @@
         }
       }
 
-      const rect = tweetEl.getBoundingClientRect();
-      const tweetDocTop = window.scrollY + rect.top;
+      let rect = tweetEl.getBoundingClientRect();
+      if ((rect.width <= 10 || rect.height <= 10) && tweetEl.isConnected) {
+        await sleep(50);
+        rect = tweetEl.getBoundingClientRect();
+      }
+      if (rect.width <= 10 || rect.height <= 10) {
+        const fallbackEl = findBestVisibleTweet() || document.querySelector('article');
+        if (fallbackEl && fallbackEl !== tweetEl) {
+          tweetEl = fallbackEl;
+          rect = tweetEl.getBoundingClientRect();
+        }
+      }
+      // Determine horizontal capture bounds and top breathing room (so avatar has 12-14px top margin)
+      let captureLeft = rect.left;
+      let captureWidth = rect.width;
+      let captureTop = rect.top;
+
+      if (uniformBounds && uniformBounds.width > 0) {
+        captureLeft = uniformBounds.left;
+        captureWidth = uniformBounds.width;
+      } else {
+        const parentEl = tweetEl.parentElement;
+        if (parentEl && parentEl !== document.body) {
+          const parentRect = parentEl.getBoundingClientRect();
+          if (parentRect.left < rect.left && parentRect.width > rect.width && parentRect.width <= rect.width + 48) {
+            captureLeft = parentRect.left;
+            captureWidth = parentRect.width;
+          } else {
+            const pad = Math.min(16, Math.max(0, rect.left));
+            captureLeft = Math.max(0, rect.left - pad);
+            captureWidth = rect.width + pad * 2;
+          }
+        } else {
+          const pad = Math.min(16, Math.max(0, rect.left));
+          captureLeft = Math.max(0, rect.left - pad);
+          captureWidth = rect.width + pad * 2;
+        }
+      }
+
+      if (isThreadChild) {
+        // Child tweets in a thread connect directly beneath the parent; avoid capturing parent's disconnected line stub
+        captureTop = rect.top;
+      } else {
+        const parentEl = tweetEl.parentElement;
+        if (parentEl && parentEl !== document.body) {
+          const parentRect = parentEl.getBoundingClientRect();
+          if (parentRect.top < rect.top && parentRect.top >= rect.top - 24) {
+            captureTop = parentRect.top;
+          } else {
+            const topPad = Math.min(12, Math.max(0, rect.top));
+            captureTop = Math.max(0, rect.top - topPad);
+          }
+        } else {
+          const topPad = Math.min(12, Math.max(0, rect.top));
+          captureTop = Math.max(0, rect.top - topPad);
+        }
+      }
+
+      const topOffset = rect.top - captureTop;
+      const tweetDocTop = window.scrollY + captureTop;
+
+      // Find tweet avatar element to record avatar column coordinates for thread line stitching
+      const avatarEl = tweetEl.querySelector('[data-post-avatar="true"], [data-testid="Tweet-User-Avatar"], img[src*="profile_images"]');
+      let avatarRect = null;
+      if (avatarEl) {
+        const ar = avatarEl.getBoundingClientRect();
+        if (ar.width > 10 && ar.height > 10) {
+          avatarRect = {
+            left: ar.left,
+            top: ar.top,
+            right: ar.right,
+            bottom: ar.bottom,
+            width: ar.width,
+            height: ar.height
+          };
+        }
+      }
 
       // Measure video container slots in the exact layout that will be captured
       const videoSlots = [];
@@ -2334,23 +2655,23 @@
           if (card && cardRect) {
             const isQuoteCard = (cardRect.height - vRect.height > 40);
             const bW = Math.max(1, cardBorderWidth);
-            const leftEdge = Math.max(0, (cardRect.left - rect.left) + bW);
-            const rightEdge = Math.min(rect.width, (cardRect.right - rect.left) - bW);
+            const leftEdge = Math.max(0, (cardRect.left - captureLeft) + bW);
+            const rightEdge = Math.min(captureWidth, (cardRect.right - captureLeft) - bW);
             const bottomEdge = isQuoteCard
-              ? Math.max(0, vRect.bottom - rect.top)
-              : Math.max(0, (cardRect.bottom - rect.top) - bW);
+              ? Math.max(0, vRect.bottom - captureTop)
+              : Math.max(0, (cardRect.bottom - captureTop) - bW);
             const topEdge = isQuoteCard
-              ? Math.max(0, vRect.top - rect.top)
-              : Math.max(0, (cardRect.top - rect.top) + bW);
+              ? Math.max(0, vRect.top - captureTop)
+              : Math.max(0, (cardRect.top - captureTop) + bW);
 
             relX = leftEdge;
             relY = topEdge;
             relW = Math.max(10, rightEdge - leftEdge);
             relH = Math.max(10, bottomEdge - topEdge);
           } else {
-            relX = Math.max(0, vRect.left - rect.left);
-            relY = Math.max(0, vRect.top - rect.top);
-            relW = Math.min(rect.width - relX, vRect.width);
+            relX = Math.max(0, vRect.left - captureLeft);
+            relY = Math.max(0, vRect.top - captureTop);
+            relW = Math.min(captureWidth - relX, vRect.width);
             relH = vRect.height;
           }
 
@@ -2367,11 +2688,21 @@
             cardBorderWidth,
             cardBorderColor,
             cardBorderRadius,
-            cardRelX: cardRect ? Math.max(0, cardRect.left - rect.left) : relX,
-            cardRelY: cardRect ? Math.max(0, cardRect.top - rect.top) : relY,
-            cardRelW: cardRect ? Math.min(rect.width, cardRect.width) : relW,
+            cardRelX: cardRect ? Math.max(0, cardRect.left - captureLeft) : relX,
+            cardRelY: cardRect ? Math.max(0, cardRect.top - captureTop) : relY,
+            cardRelW: cardRect ? Math.min(captureWidth, cardRect.width) : relW,
             cardRelH: cardRect ? cardRect.height : relH
           });
+        }
+      }
+
+      // Measure reply composer and divider line if present inside tweetEl, ensuring bottomY never bleeds into it
+      let composerTop = Infinity;
+      const composerTarget = tweetEl.querySelector('form:has(textarea), textarea[placeholder*="reply" i], textarea[aria-label*="reply" i], textarea[placeholder*="ответ" i], textarea[aria-label*="ответ" i], [data-testid="inline-reply-composer"], [data-testid="tweetButtonInline"], div.-mx-horizontal, div[class*="border-divider"][class*="border-t"], div.sm\\:flex');
+      if (composerTarget) {
+        const cBox = (composerTarget.closest('form, div.relative, div.-mx-horizontal, div.sm\\:flex') || composerTarget).getBoundingClientRect();
+        if (cBox.top > rect.top + 40) {
+          composerTop = cBox.top;
         }
       }
 
@@ -2384,20 +2715,18 @@
         const genuineAb = actionBars.length > 0 ? actionBars[actionBars.length - 1] : findTweetActionBar(tweetEl);
         if (genuineAb && !genuineAb.__tw_local_hidden && !genuineAb.__tw_hidden && genuineAb.offsetParent !== null) {
           const abRect = genuineAb.getBoundingClientRect();
-          // Tightly bound to the action bar bottom (+2px) to prevent bleeding into "Relevant" dropdown
-          bottomY = abRect.bottom + 2;
+          bottomY = abRect.bottom + 8;
         } else {
-          bottomY = rect.bottom;
+          bottomY = (composerTop < Infinity) ? composerTop - 4 : rect.bottom;
         }
       } else {
         // When hiding action bar, find the lowest visible content element in the tweet
-        // to guarantee neither the quote card, media, text, nor the bottom date/views row is cut off
         let contentBottom = rect.top;
 
         // Check quote card (quoted tweet / reply card)
         if (quoteCard && !quoteCard.__tw_local_hidden && !quoteCard.__tw_hidden && quoteCard.offsetParent !== null) {
           const qr = quoteCard.getBoundingClientRect();
-          contentBottom = Math.max(contentBottom, qr.bottom + 3);
+          contentBottom = Math.max(contentBottom, qr.bottom + 8);
         }
 
         // Check polls or non-action groups so poll options and vote count are not truncated
@@ -2407,53 +2736,57 @@
           if (quoteCard && quoteCard.contains(grp)) continue;
           if (isGenuineActionBar(grp, quoteCard)) continue;
           const grpr = grp.getBoundingClientRect();
-          contentBottom = Math.max(contentBottom, grpr.bottom + 3);
+          contentBottom = Math.max(contentBottom, grpr.bottom + 8);
         }
 
         // Check all time elements (quote time and main tweet date/views row)
-        // Skip elements inside quoteCard because quoteCard's bounding rect already bounds it
         const times = tweetEl.querySelectorAll('time');
         for (const tm of times) {
           if (tm.__tw_local_hidden || tm.__tw_hidden || tm.offsetParent === null) continue;
           if (quoteCard && quoteCard.contains(tm)) continue;
           const tr = tm.getBoundingClientRect();
-          contentBottom = Math.max(contentBottom, tr.bottom + 3);
+          if (tr.bottom < composerTop) {
+            contentBottom = Math.max(contentBottom, tr.bottom + 12);
+          }
         }
 
         // For focal posts where the date & views row uses plain text spans instead of <time>:
         const dateCandidates = Array.from(tweetEl.querySelectorAll('span, div, a')).filter(el => {
           if (quoteCard && quoteCard.contains(el)) return false;
-          if (el.closest('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"]')) return false;
+          if (el.children.length > 0) return false;
+          if (el.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex')) return false;
           const txt = (el.textContent || '').trim();
           return (/\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?/i.test(txt) && /views|просмотр|\d{4}/i.test(txt));
         });
         for (const dc of dateCandidates) {
           const dcr = dc.getBoundingClientRect();
-          if (dcr.height > 5) {
-            contentBottom = Math.max(contentBottom, dcr.bottom + 3);
+          if (dcr.height > 5 && dcr.bottom < composerTop) {
+            contentBottom = Math.max(contentBottom, dcr.bottom + 12);
           }
         }
 
         // Check media (videos, images, photo cards, card wrappers) - strictly excluding reply composers
-        const medias = tweetEl.querySelectorAll('video, img, [data-testid="videoComponent"], [data-testid="videoPlayer"], [data-testid="tweetPhoto"], [data-testid="card.wrapper"]');
+        const medias = tweetEl.querySelectorAll('video, img, [data-testid="videoComponent"], [data-testid="videoPlayer"], [data-testid="tweetPhoto"], [data-testid="card.wrapper"], [data-engagement-action="media"], [data-slot="xds-context-menu-trigger"]');
         for (const m of medias) {
           if (m.__tw_local_hidden || m.__tw_hidden || m.offsetParent === null) continue;
           if (quoteCard && quoteCard.contains(m)) continue;
-          if (m.closest('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"]')) continue;
+          if (m.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex')) continue;
           const mr = m.getBoundingClientRect();
-          if (mr.height > 10 && mr.width > 10) {
-            contentBottom = Math.max(contentBottom, mr.bottom + 3);
+          if (mr.height > 10 && mr.width > 10 && mr.bottom < composerTop) {
+            contentBottom = Math.max(contentBottom, mr.bottom + 8);
           }
         }
 
         // Check text - skip elements inside quoteCard or reply composer
-        const texts = tweetEl.querySelectorAll('[data-testid="tweetText"]');
+        const texts = tweetEl.querySelectorAll('[data-testid="tweetText"], .whitespace-pre-wrap');
         for (const tx of texts) {
           if (tx.__tw_local_hidden || tx.__tw_hidden || tx.offsetParent === null) continue;
           if (quoteCard && quoteCard.contains(tx)) continue;
-          if (tx.closest('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"]')) continue;
+          if (tx.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex')) continue;
           const txr = tx.getBoundingClientRect();
-          contentBottom = Math.max(contentBottom, txr.bottom + 3);
+          if (txr.bottom < composerTop) {
+            contentBottom = Math.max(contentBottom, txr.bottom + 8);
+          }
         }
 
         if (contentBottom > rect.top + 30) {
@@ -2462,72 +2795,117 @@
       }
 
       // Safety guarantee: bottomY must never cut off visible media or quote cards regardless of hideActionBar
-      // Strictly ignore user avatar or icons inside reply composers
-      const allVisibleMedias = tweetEl.querySelectorAll('video, [data-testid="videoComponent"], [data-testid="videoPlayer"], [data-testid="tweetPhoto"]');
+      const allVisibleMedias = tweetEl.querySelectorAll('video, [data-testid="videoComponent"], [data-testid="videoPlayer"], [data-testid="tweetPhoto"], [data-engagement-action="media"]');
       for (const m of allVisibleMedias) {
         if (!m.__tw_local_hidden && !m.__tw_hidden && m.offsetParent !== null) {
-          if (m.closest('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"]')) continue;
+          if (m.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex')) continue;
           const mr = m.getBoundingClientRect();
-          if (mr.height > 10 && mr.bottom > bottomY) {
-            bottomY = mr.bottom + 3;
+          if (mr.height > 10 && mr.bottom > bottomY && mr.bottom < composerTop) {
+            bottomY = mr.bottom + 8;
           }
         }
       }
-      let totalHeight = Math.round(bottomY - rect.top);
-      if (totalHeight <= 0) {
-        totalHeight = Math.max(100, Math.round(tweetEl.offsetHeight || 250));
+
+      // Strictly enforce composer / divider ceiling
+      if (composerTop < Infinity && bottomY > composerTop - 4) {
+        bottomY = composerTop - 4;
       }
 
-      const totalWidth = Math.max(100, Math.round(rect.width || tweetEl.offsetWidth || 600));
+      let totalHeight = Math.round(bottomY - captureTop);
+      if (composerTop < Infinity) {
+        totalHeight = Math.min(totalHeight, Math.round(composerTop - captureTop - 4));
+      }
+      if (totalHeight <= 0) {
+        totalHeight = Math.max(100, Math.round(rect.height || tweetEl.offsetHeight || 350));
+      }
+
+      const totalWidth = Math.max(100, Math.round(Math.min(captureWidth, Math.max(100, (document.documentElement.clientWidth || window.innerWidth) - captureLeft))));
       const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
 
       const slices = [];
-      let capturedUpTo = 0;
-      let stepCount = 0;
-      let lastTweetOffset = -1;
-      const maxSteps = 30;
 
-      while (capturedUpTo < totalHeight - 2 && stepCount < maxSteps) {
-        stepCount++;
-        const targetScrollY = Math.max(0, tweetDocTop + capturedUpTo);
-        window.scrollTo({ top: targetScrollY, behavior: 'instant' });
-        await sleep(180);
+      const fitsDirectly = (
+        rect.width > 50 &&
+        totalHeight > 50 &&
+        captureTop >= 0 &&
+        bottomY <= vpH
+      );
 
-        const curRect = tweetEl.getBoundingClientRect();
-        const currentTweetOffset = Math.max(0, Math.round(-curRect.top));
-
-        if (stepCount > 1 && Math.abs(currentTweetOffset - lastTweetOffset) < 3) {
-          break;
-        }
-        lastTweetOffset = currentTweetOffset;
-
-        const sliceTop = Math.max(0, curRect.top);
-        const tweetYInViewport = Math.max(0, Math.round(sliceTop - curRect.top));
-        const remainingH = totalHeight - tweetYInViewport;
-        const visibleH = Math.min(viewportHeight - sliceTop, remainingH);
-
-        if (visibleH <= 0) break;
-
-        const res = await chrome.runtime.sendMessage({ action: 'captureVisibleTab' });
+      if (fitsDirectly) {
+        // Ensure all local DOM/CSS hides (e.g. hideActionBar, reply composer, quote crop) are painted before captureVisibleTab
+        await waitForVisualCommit();
+        // Direct capture mode: Tweet already fits completely in viewport, capture in 1 shot without scroll distortion
+        const res = await sendBackgroundMessage({ action: 'captureVisibleTab' }, 5000);
         if (!res || !res.success || !res.dataUrl) {
           throw new Error(res?.error || 'Не удалось захватить вкладку браузера.');
         }
 
         slices.push({
           dataUrl: res.dataUrl,
-          sliceTop: sliceTop,
-          sliceBottom: sliceTop + visibleH,
-          visibleH: visibleH,
-          rectLeft: curRect.left,
-          rectWidth: curRect.width,
-          destY: tweetYInViewport
+          sliceTop: Math.max(0, captureTop),
+          sliceBottom: Math.max(0, captureTop) + totalHeight,
+          visibleH: totalHeight,
+          rectLeft: captureLeft,
+          rectWidth: totalWidth,
+          destY: 0
         });
+      } else {
+        let capturedUpTo = 0;
+        let stepCount = 0;
+        let lastTweetOffset = -1;
+        const maxSteps = 30;
 
-        capturedUpTo = tweetYInViewport + visibleH;
-        if (capturedUpTo >= totalHeight - 2) break;
+        while (capturedUpTo < totalHeight - 2 && stepCount < maxSteps) {
+          stepCount++;
+          const targetScrollY = Math.max(0, tweetDocTop + capturedUpTo);
+          window.scrollTo({ left: window.scrollX, top: targetScrollY, behavior: 'instant' });
+          await sleep(180);
+
+          let curRect = tweetEl.getBoundingClientRect();
+          if (curRect.width <= 10 || curRect.height <= 10) {
+            curRect = rect;
+          }
+          const curCaptureTop = curRect.top - topOffset;
+          const currentTweetOffset = Math.max(0, Math.round(-curCaptureTop));
+
+          if (stepCount > 1 && Math.abs(currentTweetOffset - lastTweetOffset) < 3) {
+            break;
+          }
+          lastTweetOffset = currentTweetOffset;
+
+          const sliceTop = Math.max(0, curCaptureTop >= 0 ? curCaptureTop : 0);
+          const tweetYInViewport = Math.max(0, Math.round(sliceTop - (curCaptureTop || 0)));
+          const remainingH = totalHeight - tweetYInViewport;
+          const visibleH = Math.max(10, Math.min(viewportHeight - sliceTop, remainingH));
+
+          if (visibleH <= 0) break;
+
+          const res = await sendBackgroundMessage({ action: 'captureVisibleTab' }, 5000);
+          if (!res || !res.success || !res.dataUrl) {
+            throw new Error(res?.error || 'Не удалось захватить вкладку браузера.');
+          }
+
+          slices.push({
+            dataUrl: res.dataUrl,
+            sliceTop: sliceTop,
+            sliceBottom: sliceTop + visibleH,
+            visibleH: visibleH,
+            rectLeft: captureLeft,
+            rectWidth: totalWidth,
+            destY: tweetYInViewport
+          });
+
+          capturedUpTo = tweetYInViewport + visibleH;
+          if (capturedUpTo >= totalHeight - 2) break;
+        }
       }
 
-      const stitchResult = await stitchSlicesOnCanvas(slices, totalWidth, totalHeight, tweetEl);
+      const stitchResult = await stitchSlicesOnCanvas(slices, totalWidth, totalHeight, tweetEl, {
+        avatarRect,
+        captureLeft,
+        captureTop,
+        inThread
+      });
       return {
         ...stitchResult,
         videoSlots
@@ -2539,19 +2917,50 @@
     }
   }
 
+  // Get theme background color for Twitter (light / dim / dark)
+  function getTwitterThemeBackground(tweetEl) {
+    if (tweetEl) {
+      const bg = window.getComputedStyle(tweetEl).backgroundColor;
+      if (bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent') return bg;
+      let parent = tweetEl.parentElement;
+      while (parent && parent !== document.body) {
+        const pBg = window.getComputedStyle(parent).backgroundColor;
+        if (pBg && pBg !== 'rgba(0, 0, 0, 0)' && pBg !== 'transparent') return pBg;
+        parent = parent.parentElement;
+      }
+    }
+    const htmlBg = window.getComputedStyle(document.documentElement).backgroundColor;
+    if (htmlBg && htmlBg !== 'rgba(0, 0, 0, 0)' && htmlBg !== 'transparent') return htmlBg;
+    const bodyBg = window.getComputedStyle(document.body).backgroundColor;
+    if (bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && bodyBg !== 'transparent') return bodyBg;
+    const isDark = window.getComputedStyle(document.documentElement).colorScheme === 'dark' ||
+                   document.documentElement.classList.contains('dark') ||
+                   window.matchMedia('(prefers-color-scheme: dark)').matches;
+    return isDark ? '#000000' : '#ffffff';
+  }
+  window.__tw_getTwitterThemeBackground = getTwitterThemeBackground;
+
   // Stitch slices onto an HTML5 Canvas and return the canvas object directly
-  async function stitchSlicesOnCanvas(slices, totalWidth, totalHeight, tweetEl) {
+  async function stitchSlicesOnCanvas(slices, totalWidth, totalHeight, tweetEl, stitchOptions = {}) {
     if (!slices || slices.length === 0) {
       throw new Error('Нет фрагментов для склейки');
     }
 
+    const {
+      avatarRect = null,
+      captureLeft = 0,
+      captureTop = 0,
+      inThread = false
+    } = stitchOptions;
+
     const firstImg = await loadImage(slices[0].dataUrl);
     const imgW = firstImg.naturalWidth || firstImg.width;
     const imgH = firstImg.naturalHeight || firstImg.height;
-    const viewportW = document.documentElement.clientWidth || window.innerWidth;
-    const viewportH = document.documentElement.clientHeight || window.innerHeight;
-    const scaleX = imgW / viewportW;
-    const scaleY = imgH / viewportH;
+    const viewportW = window.innerWidth || document.documentElement.clientWidth;
+    const viewportH = window.innerHeight || document.documentElement.clientHeight;
+    const deviceDPR = window.devicePixelRatio || 1;
+    const scaleX = (imgW && viewportW) ? (imgW / viewportW) : deviceDPR;
+    const scaleY = (imgH && viewportH) ? (imgH / viewportH) : deviceDPR;
 
     const canvasWidth = Math.max(10, Math.round(totalWidth * scaleX));
     const canvasHeight = Math.max(10, Math.round(totalHeight * scaleY));
@@ -2561,21 +2970,9 @@
     canvas.height = canvasHeight;
     const ctx = canvas.getContext('2d');
 
-    let bg = window.getComputedStyle(tweetEl).backgroundColor;
-    if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
-      const isDark = document.documentElement.style.colorScheme === 'dark' ||
-                     document.body.style.backgroundColor === 'rgb(0, 0, 0)';
-      bg = isDark ? '#000000' : '#ffffff';
-    }
+    const bg = getTwitterThemeBackground(tweetEl);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-
-    // Lock base horizontal coordinates to the first slice to guarantee 0px horizontal drift/seam
-    const baseRectLeft = slices[0].rectLeft;
-    const baseRectWidth = slices[0].rectWidth;
-    const sx = Math.max(0, Math.round(baseRectLeft * scaleX));
-    const sw = Math.min(Math.round(baseRectWidth * scaleX), imgW - sx);
-    const dw = Math.min(sw, canvasWidth);
 
     let nextCanvasY = 0;
 
@@ -2585,26 +2982,141 @@
       const curImgW = img.naturalWidth || img.width;
       const curImgH = img.naturalHeight || img.height;
 
-      const sy = Math.max(0, Math.round(slice.sliceTop * scaleY));
-      const sh = Math.min(Math.round(slice.visibleH * scaleY), curImgH - sy);
+      const sliceRectLeft = Math.max(0, (typeof slice.rectLeft === 'number' && !isNaN(slice.rectLeft)) ? slice.rectLeft : (slices[0].rectLeft || 0));
+      const sliceRectWidth = Math.max(10, (typeof slice.rectWidth === 'number' && !isNaN(slice.rectWidth)) ? slice.rectWidth : (slices[0].rectWidth || totalWidth));
 
-      // Continuous vertical placement with subpixel alignment
-      const dy = Math.max(nextCanvasY, Math.round(slice.destY * scaleY));
-      const dh = Math.min(sh, canvasHeight - dy);
+      let sx = Math.max(0, Math.round(sliceRectLeft * scaleX));
+      let sw = Math.min(Math.round(sliceRectWidth * scaleX), curImgW - sx);
+      if (sx >= curImgW) {
+        sx = Math.max(0, curImgW - Math.round(sliceRectWidth * scaleX));
+        sw = Math.min(Math.round(sliceRectWidth * scaleX), curImgW);
+      }
+      if (sw <= 0) {
+        sw = Math.min(canvasWidth, curImgW);
+        sx = 0;
+      }
+      const dw = Math.min(sw, canvasWidth);
+
+      let sy = Math.max(0, Math.round(slice.sliceTop * scaleY));
+      let sh = Math.min(Math.round(slice.visibleH * scaleY), curImgH - sy);
+      if (sy >= curImgH) {
+        sy = 0;
+        sh = Math.min(canvasHeight, curImgH);
+      }
+
+      let dy = Math.max(nextCanvasY, Math.round(slice.destY * scaleY));
+      let dh = Math.min(sh, canvasHeight - dy);
+      if (dh <= 0 && canvasHeight > nextCanvasY) {
+        dh = Math.min(sh, canvasHeight - nextCanvasY);
+        dy = nextCanvasY;
+      }
 
       if (sw > 0 && dh > 0 && dw > 0) {
         ctx.drawImage(img, sx, sy, dw, dh, 0, dy, dw, dh);
         nextCanvasY = dy + dh;
+      } else {
+        const fallbackDw = Math.min(canvasWidth, curImgW);
+        const fallbackDh = Math.min(canvasHeight - nextCanvasY, curImgH);
+        if (fallbackDw > 0 && fallbackDh > 0) {
+          ctx.drawImage(img, 0, 0, fallbackDw, fallbackDh, 0, nextCanvasY, fallbackDw, fallbackDh);
+          nextCanvasY += fallbackDh;
+        }
       }
+    }
+
+    let avatarInfo = null;
+    if (avatarRect) {
+      avatarInfo = {
+        centerX: Math.round(((avatarRect.left + avatarRect.width / 2) - captureLeft) * scaleX),
+        top: Math.round((avatarRect.top - captureTop) * scaleY),
+        bottom: Math.round((avatarRect.bottom - captureTop) * scaleY),
+        width: Math.round(avatarRect.width * scaleX),
+        height: Math.round(avatarRect.height * scaleY)
+      };
+    }
+
+    // For single tweet screenshots: erase any orphan line above the avatar so it looks like a clean independent post
+    if (!inThread && avatarInfo && avatarInfo.top > 2) {
+      const clearW = Math.max(6, Math.round(6 * scaleX));
+      const clearX = Math.round(avatarInfo.centerX - clearW / 2);
+      ctx.fillStyle = bg;
+      ctx.fillRect(clearX, 0, clearW, avatarInfo.top);
     }
 
     return {
       canvas,
       width: canvasWidth,
       height: canvasHeight,
+      baseWidth: totalWidth,
+      baseHeight: totalHeight,
       scaleX,
-      scaleY
+      scaleY,
+      avatarInfo
     };
+  }
+
+  // Get theme border divider color for Twitter (light / dim / dark)
+  function getTwitterBorderColor(sampleTweetEl) {
+    if (sampleTweetEl) {
+      const bg = getTwitterThemeBackground(sampleTweetEl);
+      if (bg.includes('255, 255, 255') || bg === '#ffffff') {
+        return 'rgb(207, 217, 222)';
+      } else if (bg.includes('21, 32, 43') || bg === '#15202b') {
+        return 'rgb(56, 68, 77)';
+      }
+    }
+    return 'rgb(47, 51, 54)';
+  }
+
+  // Sample the exact rendered color of the vertical thread line directly from the parent tweet canvas
+  function sampleThreadLineColor(canvas, lineX, sampleY, fallbackBg) {
+    if (!canvas || !canvas.getContext) return null;
+    try {
+      const pCtx = canvas.getContext('2d');
+      const lx = Math.max(0, Math.min(canvas.width - 1, Math.round(lineX)));
+      const ly = Math.max(0, Math.min(canvas.height - 1, Math.round(sampleY)));
+
+      // Determine background RGB to find maximal contrast pixel
+      let bgR = 0, bgG = 0, bgB = 0;
+      if (fallbackBg) {
+        const m = fallbackBg.match(/\d+/g);
+        if (m && m.length >= 3) {
+          bgR = parseInt(m[0], 10);
+          bgG = parseInt(m[1], 10);
+          bgB = parseInt(m[2], 10);
+        }
+      } else {
+        const bgData = pCtx.getImageData(Math.max(0, lx - 20), ly, 1, 1).data;
+        bgR = bgData[0]; bgG = bgData[1]; bgB = bgData[2];
+      }
+
+      let bestR = 0, bestG = 0, bestB = 0, bestDiff = 0;
+      const sampleW = 5;
+      const sampleH = 5;
+      const startX = Math.max(0, lx - 2);
+      const startY = Math.max(0, ly - 2);
+      const imgData = pCtx.getImageData(startX, startY, sampleW, sampleH).data;
+
+      for (let i = 0; i < imgData.length; i += 4) {
+        const r = imgData[i], g = imgData[i + 1], b = imgData[i + 2], a = imgData[i + 3];
+        if (a > 200) {
+          const diff = Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB);
+          if (diff > bestDiff) {
+            bestDiff = diff;
+            bestR = r;
+            bestG = g;
+            bestB = b;
+          }
+        }
+      }
+
+      if (bestDiff > 30) {
+        return `rgb(${bestR}, ${bestG}, ${bestB})`;
+      }
+    } catch (e) {
+      console.warn('[TW Screenshoter] Failed to sample thread line color:', e);
+    }
+    return null;
   }
 
   // Stitch multiple tweet canvases vertically without Base64 overhead
@@ -2617,15 +3129,28 @@
       const c = tweetResults[0].canvas;
       const dataUrl = c.toDataURL('image/png');
       const blob = await new Promise(r => c.toBlob(r, 'image/png'));
-      return { canvas: c, dataUrl, blob, width: c.width, height: c.height };
+      return {
+        canvas: c,
+        dataUrl,
+        blob,
+        width: c.width,
+        height: c.height,
+        baseWidth: tweetResults[0].baseWidth || c.width,
+        baseHeight: tweetResults[0].baseHeight || c.height,
+        avatarInfo: tweetResults[0].avatarInfo
+      };
     }
 
     let maxWidth = 0;
+    let maxBaseWidth = 0;
     for (const tr of tweetResults) {
       if (tr.canvas.width > maxWidth) maxWidth = tr.canvas.width;
+      const bw = tr.baseWidth || Math.round(tr.canvas.width / (tr.scaleX || 1));
+      if (bw > maxBaseWidth) maxBaseWidth = bw;
     }
 
     const totalHeight = tweetResults.reduce((sum, tr) => sum + tr.canvas.height, 0);
+    const totalBaseHeight = tweetResults.reduce((sum, tr) => sum + (tr.baseHeight || Math.round(tr.canvas.height / (tr.scaleY || 1))), 0);
 
     const masterCanvas = document.createElement('canvas');
     masterCanvas.width = maxWidth;
@@ -2633,21 +3158,57 @@
     const ctx = masterCanvas.getContext('2d');
 
     // Fill background
-    let bg = window.getComputedStyle(sampleTweetEl).backgroundColor;
-    if (!bg || bg === 'rgba(0, 0, 0, 0)' || bg === 'transparent') {
-      const isDark = document.documentElement.style.colorScheme === 'dark' ||
-                     document.body.style.backgroundColor === 'rgb(0, 0, 0)';
-      bg = isDark ? '#000000' : '#ffffff';
-    }
+    const bg = getTwitterThemeBackground(sampleTweetEl);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, maxWidth, totalHeight);
 
     let curY = 0;
+    const tweetYPositions = [];
     for (let i = 0; i < tweetResults.length; i++) {
       const c = tweetResults[i].canvas;
       const dx = Math.max(0, Math.round((maxWidth - c.width) / 2));
       ctx.drawImage(c, dx, curY);
+      tweetYPositions.push({ y: curY, height: c.height, dx });
       curY += c.height;
+    }
+
+    // Connect thread tweets with seamless, smooth vertical thread lines
+    if (tweetResults.length > 1) {
+      const defaultBorderColor = getTwitterBorderColor(sampleTweetEl);
+      for (let i = 0; i < tweetResults.length - 1; i++) {
+        const parentTr = tweetResults[i];
+        const childTr = tweetResults[i + 1];
+        const parentPos = tweetYPositions[i];
+        const childPos = tweetYPositions[i + 1];
+
+        const lineX = (childTr.avatarInfo ? childTr.avatarInfo.centerX + childPos.dx : null) ||
+                      (parentTr.avatarInfo ? parentTr.avatarInfo.centerX + parentPos.dx : null);
+
+        if (lineX !== null && childTr.avatarInfo) {
+          const childAvatarTop = childPos.y + childTr.avatarInfo.top;
+          // Connect starting exactly at the seam between parent and child (with 1px overlap to avoid any gap)
+          const startY = Math.max(0, childPos.y - 1);
+          const endY = childAvatarTop;
+
+          if (endY > startY) {
+            // Sample exact color rendered in parent canvas right near the bottom seam
+            const sampleYInParent = Math.max(0, parentTr.canvas.height - 4);
+            const parentLineX = lineX - parentPos.dx;
+            const sampledColor = sampleThreadLineColor(parentTr.canvas, parentLineX, sampleYInParent, bg);
+            const lineColor = sampledColor || defaultBorderColor;
+
+            ctx.save();
+            ctx.strokeStyle = lineColor;
+            ctx.lineWidth = Math.max(2, Math.round(2 * (childTr.scaleX || 1)));
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(lineX, startY);
+            ctx.lineTo(lineX, endY);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      }
     }
 
     const dataUrl = masterCanvas.toDataURL('image/png');
@@ -2658,15 +3219,49 @@
       dataUrl,
       blob,
       width: maxWidth,
-      height: totalHeight
+      height: totalHeight,
+      baseWidth: maxBaseWidth,
+      baseHeight: totalBaseHeight
     };
   }
+  window.__tw_stitchThreadCanvases = stitchThreadCanvases;
+
+  // High-quality canvas scaling to target dimensions
+  function scaleCanvasToTarget(sourceCanvas, targetWidth, targetHeight) {
+    if (!sourceCanvas) return sourceCanvas;
+    if (sourceCanvas.width === targetWidth && sourceCanvas.height === targetHeight) {
+      return sourceCanvas;
+    }
+    const scaled = document.createElement('canvas');
+    scaled.width = targetWidth;
+    scaled.height = targetHeight;
+    const ctx = scaled.getContext('2d');
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(sourceCanvas, 0, 0, targetWidth, targetHeight);
+    return scaled;
+  }
+
+  let isScreenshotInProgress = false;
 
   // Main Screenshot Flow: Single Tweet
   async function captureTweet(tweetEl, isQuote) {
+    if (isScreenshotInProgress || isVideoRecordingInProgress) {
+      showToast({
+        title: t('toastCapAlready'),
+        subtitle: t('toastCapAlreadySub'),
+        duration: 3000
+      });
+      return;
+    }
+    isScreenshotInProgress = true;
+
+    if (!tweetEl || !tweetEl.isConnected || (tweetEl.getBoundingClientRect && tweetEl.getBoundingClientRect().width === 0)) {
+      tweetEl = findBestVisibleTweet() || document.querySelector('article') || tweetEl;
+    }
     const meta = getTweetMeta(tweetEl);
     const rawScale = Math.max(1, Number(config.scale) || 2);
-    const screenWidth = window.screen.width || 1366;
+    const screenWidth = window.screen.width || 1920;
     const maxSafeScale = Math.max(1, Math.floor((screenWidth / 620) * 10) / 10);
     const scaleFactor = Math.min(rawScale, maxSafeScale);
     let originalZoom = 1.0;
@@ -2678,7 +3273,8 @@
       duration: 0
     });
 
-    const originalScrollY = window.scrollY;
+    const originalScrollX = window.scrollX || 0;
+    const originalScrollY = window.scrollY || 0;
     const originalPaddingBottom = document.body.style.paddingBottom;
     const originalMinHeight = document.body.style.minHeight;
     let restoreElements = null;
@@ -2686,9 +3282,13 @@
     try {
       if (scaleFactor > 1) {
         try {
-          const zoomRes = await chrome.runtime.sendMessage({ action: 'getZoom' });
+          const zoomRes = await sendBackgroundMessage({ action: 'getZoom' });
           originalZoom = zoomRes?.zoom || 1.0;
-          await chrome.runtime.sendMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
+          let setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
+          if (!setRes?.success) {
+            await sleep(100);
+            setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
+          }
           await sleep(220);
         } catch (zErr) {
           console.warn('[Screenshoter] Zoom adjustment failed:', zErr);
@@ -2696,6 +3296,7 @@
       }
 
       restoreElements = preparePageForCapture(tweetEl);
+      document.documentElement.classList.add('tw-screenshot-capturing');
       document.body.classList.add('tw-screenshot-capturing');
 
       const viewportHeight = window.innerHeight;
@@ -2707,12 +3308,31 @@
         subtitle: t('toastSingleCreatingHiRes')
       });
 
-      const canvasResult = await captureSingleTweetCanvas(tweetEl, isQuote);
-      const finalCanvas = canvasResult.canvas;
+      // Wait for browser to paint clean-capture styles (hidden headers, toast, buttons, scrollbars) before measuring/capturing
+      await waitForVisualCommit();
+
+      const canvasResult = await captureSingleTweetCanvas(tweetEl, isQuote, {
+        inThread: false,
+        isThreadChild: false
+      });
+      let finalCanvas = canvasResult.canvas;
+      let finalWidth = canvasResult.width;
+      let finalHeight = canvasResult.height;
+
+      const targetScale = Math.max(1, rawScale);
+      const baseW = canvasResult.baseWidth || Math.round(canvasResult.width / (canvasResult.scaleX || 1));
+      const baseH = canvasResult.baseHeight || Math.round(canvasResult.height / (canvasResult.scaleY || 1));
+      const targetW = Math.round(baseW * targetScale);
+      const targetH = Math.round(baseH * targetScale);
+
+      if (Math.abs(finalCanvas.width - targetW) > 2 || Math.abs(finalCanvas.height - targetH) > 2) {
+        finalCanvas = scaleCanvasToTarget(finalCanvas, targetW, targetH);
+        finalWidth = finalCanvas.width;
+        finalHeight = finalCanvas.height;
+      }
+
       const finalDataUrl = finalCanvas.toDataURL('image/png');
       const finalBlob = await new Promise(r => finalCanvas.toBlob(r, 'image/png'));
-      const finalWidth = canvasResult.width;
-      const finalHeight = canvasResult.height;
 
       progressToast.close();
 
@@ -2764,18 +3384,20 @@
         duration: 7000
       });
     } finally {
+      isScreenshotInProgress = false;
       if (scaleFactor > 1 && originalZoom) {
         try {
-          await chrome.runtime.sendMessage({ action: 'setZoom', zoom: originalZoom });
+          await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom });
         } catch (e) {}
       }
       if (restoreElements) {
         try { restoreElements(); } catch (e) {}
       }
+      document.documentElement.classList.remove('tw-screenshot-capturing');
       document.body.classList.remove('tw-screenshot-capturing');
       document.body.style.paddingBottom = originalPaddingBottom;
       document.body.style.minHeight = originalMinHeight;
-      window.scrollTo({ top: originalScrollY, behavior: 'instant' });
+      window.scrollTo({ left: originalScrollX, top: originalScrollY, behavior: 'instant' });
     }
   }
 
@@ -2797,7 +3419,7 @@
     const primaryTweet = videoSourceTweet || tweetEl;
 
     // Check thread hierarchy
-    const allTweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+    const allTweets = getAllTweetElements();
     let targetIdx = allTweets.indexOf(tweetEl);
     if (targetIdx < 0) {
       targetIdx = allTweets.findIndex(t => t === tweetEl || t.contains(tweetEl));
@@ -2919,9 +3541,10 @@
       // 2. Hide player overlays (play buttons, scrubber bar) before capturing base
       for (const t of threadTweets) {
         const controls = t.querySelectorAll(
-          '[data-testid="videoPlayerControls"], [data-testid="videoComponent"] [role="progressbar"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"]'
+          '[data-testid="videoPlayerControls"], [data-testid="videoComponent"] [role="progressbar"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"], [data-slot="xds-context-menu-trigger"], [class*="group/controls"], button[aria-label="View media"], button[data-slot="xds-button"][aria-label*="Play"]'
         );
         for (const c of controls) {
+          if (c.querySelector && (c.querySelector('img') || c.querySelector('video'))) continue;
           const prevOp = c.style.opacity;
           c.style.setProperty('opacity', '0', 'important');
           controlRestores.push(() => { c.style.opacity = prevOp; });
@@ -2929,11 +3552,14 @@
       }
 
       restoreElements = preparePageForCapture(tweetEl);
+      document.documentElement.classList.add('tw-screenshot-capturing');
       document.body.classList.add('tw-screenshot-capturing');
 
       const viewportHeight = window.innerHeight;
       document.body.style.minHeight = (document.body.scrollHeight + viewportHeight * 3) + 'px';
       document.body.style.paddingBottom = (viewportHeight * 2) + 'px';
+
+      await waitForVisualCommit();
 
       // 3. Capture static base canvas for tweet / thread in crisp high-res
       let baseCanvas;
@@ -2941,11 +3567,42 @@
       const tweetCanvasPositions = new Map();
 
       if (captureAsThread) {
+        let uniformLeft = null;
+        let uniformWidth = null;
+        for (const t of threadTweets) {
+          const tr = t.getBoundingClientRect();
+          if (tr.width > 50) {
+            const parent = t.parentElement;
+            let tl = tr.left;
+            let tw = tr.width;
+            if (parent && parent !== document.body) {
+              const pr = parent.getBoundingClientRect();
+              if (pr.left < tr.left && pr.width > tr.width && pr.width <= tr.width + 48) {
+                tl = pr.left;
+                tw = pr.width;
+              } else {
+                const pad = Math.min(16, Math.max(0, tr.left));
+                tl = Math.max(0, tr.left - pad);
+                tw = tr.width + pad * 2;
+              }
+            }
+            if (uniformLeft === null || tl < uniformLeft) uniformLeft = tl;
+            if (uniformWidth === null || tw > uniformWidth) uniformWidth = tw;
+          }
+        }
+        const uniformBounds = (uniformLeft !== null && uniformWidth !== null)
+          ? { left: uniformLeft, width: uniformWidth }
+          : null;
+
         for (let i = 0; i < threadTweets.length; i++) {
           const t = threadTweets[i];
           t.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
           await sleep(150);
-          const tRes = await captureSingleTweetCanvas(t, isQuoteTweet(t));
+          const tRes = await captureSingleTweetCanvas(t, isQuoteTweet(t), {
+            uniformBounds,
+            inThread: true,
+            isThreadChild: (i > 0)
+          });
           tweetCanvases.push(tRes);
         }
 
@@ -2971,7 +3628,10 @@
       } else {
         primaryTweet.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
         await sleep(100);
-        const baseResult = await captureSingleTweetCanvas(primaryTweet, isQuoteTweet(primaryTweet));
+        const baseResult = await captureSingleTweetCanvas(primaryTweet, isQuoteTweet(primaryTweet), {
+          inThread: false,
+          isThreadChild: false
+        });
         baseCanvas = baseResult.canvas;
         tweetCanvasPositions.set(primaryTweet, {
           x: 0,
@@ -3035,8 +3695,9 @@
         }
 
         const vDur = vEl.duration;
-        const isExplicitGif = !!t.querySelector('[data-testid="videoComponent"] span') &&
-          (t.querySelector('[data-testid="videoComponent"] span').textContent || '').trim().toUpperCase() === 'GIF';
+        const gifBadge = t.querySelector('[data-testid="videoComponent"] span') ||
+          Array.from(t.querySelectorAll('span, div')).find(el => (el.textContent || '').trim().toUpperCase() === 'GIF' && el.offsetWidth < 60 && el.offsetHeight < 40);
+        const isExplicitGif = !!gifBadge && ((gifBadge.textContent || '').trim().toUpperCase() === 'GIF');
         const isGifLike = isExplicitGif || (!vDur || (vDur < 3.5 && vEl.loop));
         const isPrimary = (t === primaryTweet) || (mediaTweetsInThread.length === 1);
 
@@ -3083,114 +3744,118 @@
         try { restoreElements(); } catch (e) {}
         restoreElements = null;
       }
+      document.documentElement.classList.remove('tw-screenshot-capturing');
       document.body.classList.remove('tw-screenshot-capturing');
       document.body.style.minHeight = originalMinHeight;
       document.body.style.paddingBottom = originalPaddingBottom;
 
-      // 6. Scroll primary tweet into comfortable view
+      // 6. Update toast progress and scroll primary tweet into comfortable view
+      prepToast.update({
+        subtitle: t('toastSyncingMedia')
+      });
       primaryTweet.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
       await sleep(80);
 
       // 7. Concurrently resolve clean direct video URLs via Extension Background to completely eliminate Tainted Canvas
-      await Promise.allSettled(activeVideoSources.map(async (vs) => {
-        const meta = getTweetMeta(vs.tweetEl);
-        const tweetId = meta?.tweetId;
+      // Strictly bounded with a 2000ms race so external API / network delays NEVER freeze recording
+      await Promise.race([
+        Promise.allSettled(activeVideoSources.map(async (vs) => {
+          const meta = getTweetMeta(vs.tweetEl);
+          const tweetId = meta?.tweetId;
 
-        // Try direct source URL on the video element first (especially for Twitter GIFs which point directly to https://video.twimg.com/tweet_video/....mp4)
-        let directUrl = (vs.videoEl.currentSrc || vs.videoEl.src || '').trim();
-        if (!directUrl || directUrl.startsWith('blob:')) {
-          const srcTag = vs.videoEl.querySelector('source');
-          if (srcTag && srcTag.src && !srcTag.src.startsWith('blob:')) {
-            directUrl = srcTag.src.trim();
-          }
-        }
-
-        let cleanDataUrl = null;
-        let isDirectGif = vs.isGifLike;
-
-        // If directUrl is http/https, extension background can fetch it directly to convert to a safe dataUrl
-        if (directUrl && (directUrl.startsWith('http://') || directUrl.startsWith('https://'))) {
-          try {
-            const blobRes = await new Promise(r => {
-              chrome.runtime.sendMessage({ action: 'fetchVideoBlob', url: directUrl }, r);
-            });
-            if (blobRes?.success && blobRes.dataUrl) {
-              cleanDataUrl = blobRes.dataUrl;
+          // Try direct source URL on the video element first (especially for Twitter GIFs which point directly to https://video.twimg.com/tweet_video/....mp4)
+          let directUrl = (vs.videoEl.currentSrc || vs.videoEl.src || '').trim();
+          if (!directUrl || directUrl.startsWith('blob:')) {
+            const srcTag = vs.videoEl.querySelector('source');
+            if (srcTag && srcTag.src && !srcTag.src.startsWith('blob:')) {
+              directUrl = srcTag.src.trim();
             }
-          } catch (e) {}
-        }
+          }
 
-        // If not resolved from directUrl, query background to resolve via tweet API (syndication / fx / fixupx)
-        if (!cleanDataUrl && tweetId) {
-          try {
-            const mediaRes = await new Promise(r => {
-              chrome.runtime.sendMessage({ action: 'getTweetMediaVideo', tweetId }, r);
-            });
-            if (mediaRes?.success && mediaRes.videoUrl) {
-              if (mediaRes.isGif) isDirectGif = true;
-              const blobRes = await new Promise(r => {
-                chrome.runtime.sendMessage({ action: 'fetchVideoBlob', url: mediaRes.videoUrl }, r);
-              });
+          let cleanDataUrl = null;
+          let isDirectGif = vs.isGifLike;
+
+          // If directUrl is http/https, extension background can fetch it directly to convert to a safe dataUrl
+          if (directUrl && (directUrl.startsWith('http://') || directUrl.startsWith('https://'))) {
+            try {
+              const blobRes = await sendBackgroundMessage({ action: 'fetchVideoBlob', url: directUrl }, 1500);
               if (blobRes?.success && blobRes.dataUrl) {
                 cleanDataUrl = blobRes.dataUrl;
               }
-            }
-          } catch (cleanErr) {
-            console.warn('[Screenshoter] Clean video setup note for tweet:', tweetId, cleanErr);
+            } catch (e) {}
           }
-        }
 
-        // Create clean video element from dataUrl or with crossOrigin="anonymous" to prevent any canvas taint
-        const videoSrcToUse = cleanDataUrl || (directUrl && (directUrl.startsWith('http://') || directUrl.startsWith('https://')) ? directUrl : null);
-
-        if (videoSrcToUse) {
-          try {
-            const cv = document.createElement('video');
-            cv.crossOrigin = 'anonymous';
-            cv.muted = true;
-            cv.loop = vs.isGifLike || isDirectGif || (!vs.isPrimary);
-            cv.playsInline = true;
-            cv.preload = 'auto';
-            cv.src = videoSrcToUse;
-
-            // Firefox Gecko requirement: unattached video element does not advance video decoder texture
-            cv.style.position = 'fixed';
-            cv.style.top = '-9999px';
-            cv.style.left = '-9999px';
-            cv.style.width = '16px';
-            cv.style.height = '16px';
-            cv.style.opacity = '0.001';
-            cv.style.pointerEvents = 'none';
-            document.body.appendChild(cv);
-
-            await new Promise(r => {
-              if (cv.readyState >= 2) return r();
-              cv.onloadeddata = r;
-              cv.oncanplay = r;
-              setTimeout(r, 1200);
-            });
-            try { cv.currentTime = vs.videoEl.currentTime || 0; } catch (e) {}
-            try { await cv.play(); } catch (e) {}
-            if (vs.isPrimary && !vs.isGifLike && !isDirectGif) {
-              const allowUnmute = shouldForceAudio ? true : !vs.origMuted;
-              if (allowUnmute) {
-                try { cv.muted = false; } catch (e) {}
+          // If not resolved from directUrl, query background to resolve via tweet API (syndication / fx)
+          if (!cleanDataUrl && tweetId) {
+            try {
+              const mediaRes = await sendBackgroundMessage({ action: 'getTweetMediaVideo', tweetId }, 1500);
+              if (mediaRes?.success && mediaRes.videoUrl) {
+                if (mediaRes.isGif) isDirectGif = true;
+                const blobRes = await sendBackgroundMessage({ action: 'fetchVideoBlob', url: mediaRes.videoUrl }, 1500);
+                if (blobRes?.success && blobRes.dataUrl) {
+                  cleanDataUrl = blobRes.dataUrl;
+                }
               }
+            } catch (cleanErr) {
+              console.warn('[Screenshoter] Clean video setup note for tweet:', tweetId, cleanErr);
             }
-            vs.cleanVideoEl = cv;
-            vs.activeVideo = cv;
-            cleanVideoEls.push(cv);
-          } catch (cvErr) {
-            console.warn('[Screenshoter] Error initializing clean video element:', cvErr);
           }
-        }
-      }));
+
+          // Create clean video element from dataUrl or with crossOrigin="anonymous" to prevent any canvas taint
+          const videoSrcToUse = cleanDataUrl || (directUrl && (directUrl.startsWith('http://') || directUrl.startsWith('https://')) ? directUrl : null);
+
+          if (videoSrcToUse) {
+            try {
+              const cv = document.createElement('video');
+              cv.crossOrigin = 'anonymous';
+              cv.muted = true;
+              cv.loop = vs.isGifLike || isDirectGif || (!vs.isPrimary);
+              cv.playsInline = true;
+              cv.preload = 'auto';
+              cv.src = videoSrcToUse;
+
+              // Firefox Gecko requirement: unattached video element does not advance video decoder texture
+              cv.style.position = 'fixed';
+              cv.style.top = '-9999px';
+              cv.style.left = '-9999px';
+              cv.style.width = '16px';
+              cv.style.height = '16px';
+              cv.style.opacity = '0.001';
+              cv.style.pointerEvents = 'none';
+              document.body.appendChild(cv);
+
+              await new Promise(r => {
+                if (cv.readyState >= 2) return r();
+                cv.onloadeddata = r;
+                cv.oncanplay = r;
+                setTimeout(r, 1000);
+              });
+              try { cv.currentTime = vs.videoEl.currentTime || 0; } catch (e) {}
+              try { await cv.play(); } catch (e) {}
+              if (vs.isPrimary && !vs.isGifLike && !isDirectGif) {
+                const allowUnmute = shouldForceAudio ? true : !vs.origMuted;
+                if (allowUnmute) {
+                  try { cv.muted = false; } catch (e) {}
+                }
+              }
+              vs.cleanVideoEl = cv;
+              vs.activeVideo = cv;
+              cleanVideoEls.push(cv);
+            } catch (cvErr) {
+              console.warn('[Screenshoter] Error initializing clean video element:', cvErr);
+            }
+          }
+        })),
+        sleep(2000)
+      ]);
 
       const primarySource = activeVideoSources.find(s => s.isPrimary) || activeVideoSources[0];
 
-      // 8. Setup high-resolution record canvas (Ultra HD 2x default or config.scale)
-      const userScale = Number(config.scale) || 2;
-      const videoScale = Math.max(1, Math.min(2, userScale));
+      // 8. Setup high-resolution record canvas (target ~2x CSS pixels without double-scaling on HiDPI 2x displays)
+      const userScale = Math.max(1, Math.min(2, Number(config.scale) || 2));
+      const baseRefWidth = (captureAsThread ? (baseCanvas.width / (tweetCanvases[0]?.scaleX || 1)) : (baseCanvas.width / ((tweetCanvasPositions.get(primaryTweet)?.scaleX) || 1))) || baseCanvas.width;
+      const targetRecWidth = Math.round(baseRefWidth * userScale);
+      const videoScale = Math.max(1, Math.min(2, targetRecWidth / (baseCanvas.width || 1)));
 
       let recW = Math.round(baseCanvas.width * videoScale);
       let recH = Math.round(baseCanvas.height * videoScale);
@@ -3712,9 +4377,7 @@
 
         let pyStatus = null;
         try {
-          pyStatus = await new Promise((resolve) => {
-            chrome.runtime.sendMessage({ action: 'pingPython', port: config.pythonPort || 5678 }, resolve);
-          });
+          pyStatus = await sendBackgroundMessage({ action: 'pingPython', port: config.pythonPort || 5678 }, 2000);
         } catch (e) {}
 
         if (pyStatus && pyStatus.online && pyStatus.data && pyStatus.data.has_ffmpeg) {
@@ -3731,15 +4394,13 @@
               reader.readAsDataURL(finalWebmBlob);
             });
 
-            const convRes = await new Promise((resolve) => {
-              chrome.runtime.sendMessage({
-                action: 'convertVideo',
-                port: config.pythonPort || 5678,
-                videoData: base64Webm,
-                filename: mp4Filename,
-                outputFolder: ''
-              }, resolve);
-            });
+            const convRes = await sendBackgroundMessage({
+              action: 'convertVideo',
+              port: config.pythonPort || 5678,
+              videoData: base64Webm,
+              filename: mp4Filename,
+              outputFolder: ''
+            }, 65000);
 
             if (convRes && convRes.success && convRes.dataUrl) {
               convToast.close();
@@ -3797,6 +4458,9 @@
       // Explicit WebM mode (chosen in extension settings)
       const filename = `${baseFilename}.webm`;
       const videoUrl = URL.createObjectURL(finalWebmBlob);
+      setTimeout(() => {
+        try { URL.revokeObjectURL(videoUrl); } catch (e) {}
+      }, 300000);
 
       if (config.autoDownload) {
         downloadBlob(finalWebmBlob, filename);
@@ -3825,6 +4489,7 @@
       });
     } finally {
       isVideoRecordingInProgress = false;
+      document.documentElement.classList.remove('tw-screenshot-capturing');
       document.body.classList.remove('tw-screenshot-capturing');
       document.body.style.minHeight = originalMinHeight;
       document.body.style.paddingBottom = originalPaddingBottom;
@@ -3868,15 +4533,26 @@
 
   // Main Screenshot Flow: Entire Thread
   async function captureThread(originTweetEl, options = {}) {
+    if (isScreenshotInProgress || isVideoRecordingInProgress) {
+      showToast({
+        title: t('toastCapAlready'),
+        subtitle: t('toastCapAlreadySub'),
+        duration: 3000
+      });
+      return;
+    }
+    isScreenshotInProgress = true;
+
     const { targetCount = null, mode = 'last' } = (typeof options === 'object' && options !== null) ? options : {};
     const rawScale = Math.max(1, Number(config.scale) || 2);
-    const screenWidth = window.screen.width || 1366;
+    const screenWidth = window.screen.width || 1920;
     const maxSafeScale = Math.max(1, Math.floor((screenWidth / 620) * 10) / 10);
     const scaleFactor = Math.min(rawScale, maxSafeScale);
     let originalZoom = 1.0;
 
     const match = window.location.pathname.match(/\/status\/(\d+)/);
     const pageStatusId = match ? match[1] : null;
+    const originTweetId = originTweetEl ? getTweetMeta(originTweetEl)?.tweetId : null;
 
     const progressToast = showToast({
       title: t('toastThreadPrep'),
@@ -3885,6 +4561,7 @@
       duration: 0
     });
 
+    const originalScrollX = window.scrollX || 0;
     const originalScrollY = window.scrollY;
     const originalPaddingBottom = document.body.style.paddingBottom;
     const originalMinHeight = document.body.style.minHeight;
@@ -3897,9 +4574,13 @@
 
       if (scaleFactor > 1) {
         try {
-          const zoomRes = await chrome.runtime.sendMessage({ action: 'getZoom' });
+          const zoomRes = await sendBackgroundMessage({ action: 'getZoom' });
           originalZoom = zoomRes?.zoom || 1.0;
-          await chrome.runtime.sendMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
+          let setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
+          if (!setRes?.success) {
+            await sleep(100);
+            setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
+          }
           await sleep(220);
         } catch (zErr) {
           console.warn('[Screenshoter] Zoom adjustment failed:', zErr);
@@ -3907,20 +4588,53 @@
       }
 
       restoreElements = preparePageForCapture(originTweetEl);
+      document.documentElement.classList.add('tw-screenshot-capturing');
       document.body.classList.add('tw-screenshot-capturing');
 
       const viewportHeight = window.innerHeight;
       document.body.style.minHeight = (document.body.scrollHeight + viewportHeight * 5) + 'px';
       document.body.style.paddingBottom = (viewportHeight * 3) + 'px';
 
+      await waitForVisualCommit();
+
       // 1. Scroll to top to ensure the conversation beginning is mounted
       window.scrollTo({ top: 0, behavior: 'instant' });
       await sleep(250);
+
+      // Determine uniform horizontal bounds across all candidate tweets in the thread
+      let uniformBounds = null;
+      const initialCandidateTweets = getAllTweetElements();
+      let uLeft = null, uWidth = null;
+      for (const ft of initialCandidateTweets) {
+        const ftr = ft.getBoundingClientRect();
+        if (ftr.width > 50) {
+          const parent = ft.parentElement;
+          let tl = ftr.left;
+          let tw = ftr.width;
+          if (parent && parent !== document.body) {
+            const pr = parent.getBoundingClientRect();
+            if (pr.left < ftr.left && pr.width > ftr.width && pr.width <= ftr.width + 48) {
+              tl = pr.left;
+              tw = pr.width;
+            } else {
+              const pad = Math.min(16, Math.max(0, ftr.left));
+              tl = Math.max(0, ftr.left - pad);
+              tw = ftr.width + pad * 2;
+            }
+          }
+          if (uLeft === null || tl < uLeft) uLeft = tl;
+          if (uWidth === null || tw > uWidth) uWidth = tw;
+        }
+      }
+      if (uLeft !== null && uWidth !== null) {
+        uniformBounds = { left: uLeft, width: uWidth };
+      }
 
       const tweetCanvases = [];
       let stepCount = 0;
       const maxSteps = 35;
       let reachedFocal = false;
+      let reachedOrigin = !originTweetEl;
       let focalAuthor = null;
       let lastCapturedTweet = null;
 
@@ -3928,7 +4642,7 @@
         stepCount++;
 
         // Find tweets in live DOM
-        const freshTweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+        const freshTweets = getAllTweetElements();
         if (freshTweets.length === 0) break;
 
         let currentTweet = null;
@@ -3951,7 +4665,7 @@
             window.scrollBy({ top: Math.max(200, Math.round(rect.height + 60)), behavior: 'instant' });
             await sleep(200);
 
-            const rechecked = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+            const rechecked = getAllTweetElements();
             const recheckedIdx = rechecked.indexOf(lastCapturedTweet);
             if (recheckedIdx >= 0 && recheckedIdx + 1 < rechecked.length) {
               currentTweet = rechecked[recheckedIdx + 1];
@@ -3965,9 +4679,11 @@
           break; // No more tweets to process
         }
 
-        // Check if this tweet is the focal/target post of the page
-        const originTweetId = getTweetMeta(originTweetEl)?.tweetId;
-        const isOriginTweet = originTweetEl && (currentTweet === originTweetEl || currentTweet.contains(originTweetEl));
+        // Check if this tweet is the focal/target post or clicked origin tweet of the thread
+        const isOriginTweet = originTweetEl && (currentTweet === originTweetEl || currentTweet.contains(originTweetEl) || originTweetEl.contains(currentTweet) || (originTweetId && getTweetOwnStatusId(currentTweet) === originTweetId));
+        if (isOriginTweet) {
+          reachedOrigin = true;
+        }
         const isFocal = isTargetFocalTweet(currentTweet, pageStatusId) ||
                         (isOriginTweet && (!pageStatusId || originTweetId === pageStatusId));
 
@@ -3986,7 +4702,12 @@
         await sleep(150);
 
         // Capture tweet canvas
-        const singleResult = await captureSingleTweetCanvas(currentTweet, isQuoteTweet(currentTweet));
+        const isThreadChild = tweetCanvases.length > 0;
+        const singleResult = await captureSingleTweetCanvas(currentTweet, isQuoteTweet(currentTweet), {
+          uniformBounds,
+          inThread: true,
+          isThreadChild
+        });
         tweetCanvases.push(singleResult);
         lastCapturedTweet = currentTweet;
 
@@ -3997,9 +4718,9 @@
         // If targetCount is specified and we haven't reached targetCount tweets yet, keep capturing!
         if (targetCount && tweetCanvases.length < targetCount) {
           // Continue to next tweet in conversation
-        } else if (reachedFocal) {
+        } else if (reachedFocal && reachedOrigin) {
           await sleep(80);
-          const afterTweets = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+          const afterTweets = getAllTweetElements();
           const curIdx = afterTweets.indexOf(currentTweet);
           let hasContinuation = false;
 
@@ -4032,10 +4753,24 @@
 
       // Direct Canvas stitching
       const finalResult = await stitchThreadCanvases(tweetsToStitch, originTweetEl);
-      const finalDataUrl = finalResult.dataUrl;
-      const finalBlob = finalResult.blob;
-      const finalWidth = finalResult.width;
-      const finalHeight = finalResult.height;
+      let threadCanvas = finalResult.canvas;
+      let finalWidth = finalResult.width;
+      let finalHeight = finalResult.height;
+
+      const targetScale = Math.max(1, rawScale);
+      const baseW = finalResult.baseWidth || Math.round(finalResult.width / (finalResult.scaleX || 1));
+      const baseH = finalResult.baseHeight || Math.round(finalResult.height / (finalResult.scaleY || 1));
+      const targetW = Math.round(baseW * targetScale);
+      const targetH = Math.round(baseH * targetScale);
+
+      if (Math.abs(threadCanvas.width - targetW) > 2 || Math.abs(threadCanvas.height - targetH) > 2) {
+        threadCanvas = scaleCanvasToTarget(threadCanvas, targetW, targetH);
+        finalWidth = threadCanvas.width;
+        finalHeight = threadCanvas.height;
+      }
+
+      const finalDataUrl = threadCanvas.toDataURL('image/png');
+      const finalBlob = await new Promise(r => threadCanvas.toBlob(r, 'image/png'));
 
       progressToast.close();
 
@@ -4098,22 +4833,37 @@
         duration: 7000
       });
     } finally {
-      if (unfreezeDocumentVideos) {
-        try { unfreezeDocumentVideos(); } catch (e) {}
-      }
+      isScreenshotInProgress = false;
       if (scaleFactor > 1 && originalZoom) {
         try {
-          await chrome.runtime.sendMessage({ action: 'setZoom', zoom: originalZoom });
+          await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom });
         } catch (e) {}
+      }
+      if (unfreezeDocumentVideos) {
+        try { unfreezeDocumentVideos(); } catch (e) {}
       }
       if (restoreElements) {
         try { restoreElements(); } catch (e) {}
       }
+      document.documentElement.classList.remove('tw-screenshot-capturing');
       document.body.classList.remove('tw-screenshot-capturing');
       document.body.style.paddingBottom = originalPaddingBottom;
       document.body.style.minHeight = originalMinHeight;
-      window.scrollTo({ top: originalScrollY, behavior: 'instant' });
+      window.scrollTo({ left: originalScrollX, top: originalScrollY, behavior: 'instant' });
     }
+  }
+
+  // Locate the trailing flex container at the right end of an action bar
+  function findTrailingActionContainer(actionBar) {
+    if (!actionBar) return null;
+    for (const child of actionBar.children) {
+      if (child.tagName === 'DIV' && child.classList.contains('shrink-0')) {
+        return child;
+      }
+    }
+    return actionBar.querySelector('div.flex.shrink-0.items-center') ||
+           actionBar.querySelector('div.shrink-0') ||
+           actionBar;
   }
 
   // Inject Screenshot Button with Dropdown Menu Trigger
@@ -4124,16 +4874,34 @@
     const actionBar = findTweetActionBar(tweetEl);
     if (!actionBar) return;
 
-    const existingBtn = tweetEl.querySelector('.tw-screenshot-btn');
-    if (existingBtn) {
-      if (!actionBar.contains(existingBtn)) {
-        existingBtn.remove();
+    const trailingContainer = findTrailingActionContainer(actionBar);
+    const isQuote = isQuoteTweet(tweetEl);
+
+    // Strictly deduplicate: keep at most ONE valid bound button inside trailingContainer,
+    // and remove any duplicate or stray buttons inside this tweet's scope.
+    const barButtons = Array.from(actionBar.querySelectorAll('.tw-screenshot-btn'));
+    let validBtn = null;
+    for (const b of barButtons) {
+      if (!validBtn && b.__tw_bound && trailingContainer.contains(b) && (!config.quotesOnly || isQuote)) {
+        validBtn = b;
       } else {
-        return;
+        b.remove();
       }
     }
 
-    const isQuote = isQuoteTweet(tweetEl);
+    const allTweetButtons = Array.from(tweetEl.querySelectorAll('.tw-screenshot-btn'));
+    for (const b of allTweetButtons) {
+      if (b !== validBtn && !actionBar.contains(b)) {
+        const closest = findClosestTweet(b);
+        if (!closest || closest === tweetEl || findTweetActionBar(closest) === actionBar || !findTweetActionBar(closest)) {
+          b.remove();
+        }
+      }
+    }
+
+    if (validBtn) {
+      return;
+    }
 
     if (config.quotesOnly && !isQuote) {
       return;
@@ -4142,6 +4910,7 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'tw-screenshot-btn';
+    btn.__tw_bound = true;
     btn.setAttribute('data-tooltip', t('btnTooltip'));
     btn.setAttribute('aria-label', t('btnTooltip'));
 
@@ -4176,7 +4945,7 @@
         return;
       }
 
-      const currentTweet = btn.closest('article[data-testid="tweet"]') || tweetEl;
+      const currentTweet = (btn && findClosestTweet(btn)) || tweetEl;
       if (activeMenu && activeMenuBtn === btn) {
         closeActiveMenu();
       } else {
@@ -4184,7 +4953,7 @@
       }
     });
 
-    actionBar.appendChild(btn);
+    trailingContainer.appendChild(btn);
   }
 
   // Check if a tweet is the focal/main opened post on a /status/ page
@@ -4194,56 +4963,52 @@
 
     const currentStatusId = match[1];
 
+    const ownId = getTweetOwnStatusId(tweetEl);
+    if (ownId) {
+      return ownId === currentStatusId;
+    }
+
     const statusLinks = tweetEl.querySelectorAll('a[href*="/status/"]');
+    const quoteCard = findQuoteCard(tweetEl);
+    const tweetText = tweetEl.querySelector('[data-testid="tweetText"], .whitespace-pre-wrap');
     for (const link of statusLinks) {
+      if (quoteCard && quoteCard.contains(link)) continue;
+      if (tweetText && tweetText.contains(link)) continue;
       const href = link.getAttribute('href') || '';
       if (href.includes(`/status/${currentStatusId}`)) {
         const insideQuote = link.closest('div[role="link"], div[tabindex="0"][role="link"]');
-        if (!insideQuote || link.querySelector('time') || link.closest('[data-testid="User-Name"]')) {
+        if (!insideQuote || link.querySelector('time') || link.closest('[data-testid="User-Name"], .x-middot-group')) {
           return true;
         }
       }
-    }
-
-    const text = tweetEl.innerText || tweetEl.textContent || '';
-    const hasViews = /views|просмотр/i.test(text);
-    const hasTime = /\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?/i.test(text);
-    if (hasViews || (hasTime && /[\u00b7\u2022\u2023\u25E6\u2219·•]/.test(text))) {
-      return true;
     }
 
     return false;
   }
 
   // Check if tweet is eligible for screenshot button:
-  // - Only on /status/ page
-  // - Must not be in comments below the inline reply composer
-  // - NEVER on timeline feed
+  // - Tweet element must exist and have a genuine action bar
+  // - Respects config.hideTweetButtons and config.quotesOnly
+  // - Supports posts, quote tweets, replies, threads, and timelines
   function isEligibleForScreenshotButton(tweetEl) {
-    if (!window.location.pathname.includes('/status/')) return false;
-
-    const composer = document.querySelector('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], [placeholder*="reply"], [placeholder*="ответ"]');
-    if (composer) {
-      const pos = tweetEl.compareDocumentPosition(composer);
-      if (pos & Node.DOCUMENT_POSITION_PRECEDING) {
-        // Tweet is below the composer (comment section)
-        return false;
-      }
-    }
-
+    if (!tweetEl) return false;
+    if (config.hideTweetButtons) return false;
+    if (config.quotesOnly && !isQuoteTweet(tweetEl)) return false;
+    const bar = findTweetActionBar(tweetEl);
+    if (!bar) return false;
     return true;
   }
 
-  // Scan and inject ONLY into eligible posts on status page
+  // Scan and inject into eligible posts (threads, quotes, replies, timelines)
   function scanTweets() {
-    if (!window.location.pathname.includes('/status/')) {
+    if (config.hideTweetButtons) {
       const existing = document.querySelectorAll('.tw-screenshot-btn');
       for (const b of existing) b.remove();
       closeActiveMenu();
       return;
     }
 
-    const tweets = document.querySelectorAll('article[data-testid="tweet"]');
+    const tweets = getAllTweetElements();
     for (const tweet of tweets) {
       if (isEligibleForScreenshotButton(tweet)) {
         injectButtonIntoTweet(tweet);
@@ -4257,10 +5022,10 @@
   function refreshButtonsVisibility() {
     const existingButtons = document.querySelectorAll('.tw-screenshot-btn');
     for (const btn of existingButtons) {
-      const tweetEl = btn.closest('article[data-testid="tweet"]');
+      const tweetEl = findClosestTweet(btn);
       if (tweetEl) {
         const correctBar = findTweetActionBar(tweetEl);
-        if (!correctBar || !correctBar.contains(btn) || !isEligibleForScreenshotButton(tweetEl) || (config.quotesOnly && !isQuoteTweet(tweetEl))) {
+        if (!correctBar || !correctBar.contains(btn) || !isEligibleForScreenshotButton(tweetEl)) {
           btn.remove();
           continue;
         }
@@ -4288,7 +5053,7 @@
 
   // Observe Twitter dynamic feed and page changes
   let scanDebounceTimer = null;
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((mutations) => {
     if (window.location.href !== lastObservedUrl) {
       lastObservedUrl = window.location.href;
       closeActiveMenu();
@@ -4296,10 +5061,41 @@
       for (const b of existing) b.remove();
     }
 
+    if (document.body.classList.contains('tw-screenshot-capturing')) {
+      return;
+    }
+
+    // Avoid feedback loops from our own button injections/removals
+    let hasExternalMutation = false;
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      for (let j = 0; j < m.addedNodes.length; j++) {
+        const node = m.addedNodes[j];
+        if (node.nodeType === 1 && !node.classList?.contains('tw-screenshot-btn') && !node.classList?.contains('tw-screenshot-menu') && !node.classList?.contains('tw-screenshot-toast-container') && !node.classList?.contains('tw-modal-overlay')) {
+          hasExternalMutation = true;
+          break;
+        }
+      }
+      if (hasExternalMutation) break;
+      for (let j = 0; j < m.removedNodes.length; j++) {
+        const node = m.removedNodes[j];
+        if (node.nodeType === 1 && !node.classList?.contains('tw-screenshot-btn') && !node.classList?.contains('tw-screenshot-menu') && !node.classList?.contains('tw-screenshot-toast-container') && !node.classList?.contains('tw-modal-overlay')) {
+          hasExternalMutation = true;
+          break;
+        }
+      }
+      if (hasExternalMutation) break;
+    }
+    if (!hasExternalMutation && mutations.length > 0) {
+      return;
+    }
+
     if (scanDebounceTimer) return;
     scanDebounceTimer = setTimeout(() => {
       scanDebounceTimer = null;
-      scanTweets();
+      if (!document.body.classList.contains('tw-screenshot-capturing')) {
+        scanTweets();
+      }
     }, 200);
   });
 

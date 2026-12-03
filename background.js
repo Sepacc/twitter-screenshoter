@@ -17,10 +17,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'getZoom') {
-    const tabId = sender?.tab?.id;
+    const tabId = sender?.tab?.id || message.tabId;
     if (!tabId) {
-      sendResponse({ zoom: 1.0 });
-      return;
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const id = tabs[0]?.id;
+        if (!id) {
+          sendResponse({ zoom: 1.0 });
+          return;
+        }
+        chrome.tabs.getZoom(id, (zoom) => {
+          if (chrome.runtime.lastError) {
+            sendResponse({ zoom: 1.0 });
+          } else {
+            sendResponse({ zoom: zoom || 1.0 });
+          }
+        });
+      });
+      return true;
     }
     chrome.tabs.getZoom(tabId, (zoom) => {
       if (chrome.runtime.lastError) {
@@ -33,12 +46,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'setZoom') {
-    const tabId = sender?.tab?.id;
-    if (!tabId) {
-      sendResponse({ success: false });
-      return;
+    const targetZoom = Number(message.zoom);
+    if (!Number.isFinite(targetZoom) || targetZoom <= 0) {
+      sendResponse({ success: false, error: 'Invalid zoom value' });
+      return false;
     }
-    chrome.tabs.setZoom(tabId, message.zoom, () => {
+    const tabId = sender?.tab?.id || message.tabId;
+    if (!tabId) {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const id = tabs[0]?.id;
+        if (!id) {
+          sendResponse({ success: false, error: 'No tab id' });
+          return;
+        }
+        chrome.tabs.setZoom(id, targetZoom, () => {
+          if (chrome.runtime.lastError) {
+            sendResponse({ success: false, error: chrome.runtime.lastError.message });
+          } else {
+            sendResponse({ success: true });
+          }
+        });
+      });
+      return true;
+    }
+    chrome.tabs.setZoom(tabId, targetZoom, () => {
       if (chrome.runtime.lastError) {
         sendResponse({ success: false, error: chrome.runtime.lastError.message });
       } else {
@@ -153,10 +184,24 @@ async function checkPythonServer(port, sendResponse) {
   }
 }
 
+// Helper for resilient HTTP fetches with strict timeout in background service worker
+async function fetchWithTimeout(url, options = {}, timeoutMs = 2500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timer);
+    return res;
+  } catch (e) {
+    clearTimeout(timer);
+    throw e;
+  }
+}
+
 async function forwardToPythonStitcher(message, sendResponse) {
   const port = message.port || 5678;
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/stitch`, {
+    const response = await fetchWithTimeout(`http://127.0.0.1:${port}/stitch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -165,7 +210,7 @@ async function forwardToPythonStitcher(message, sendResponse) {
         tweetInfo: message.tweetInfo,
         method: message.method || 'pillow'
       })
-    });
+    }, 10000);
 
     if (!response.ok) {
       throw new Error(`Python server error: HTTP ${response.status}`);
@@ -185,10 +230,10 @@ async function handleGetTweetMediaVideo(tweetId, sendResponse) {
     return;
   }
 
-  // 1. Try Twitter syndication API with computed token
+  // 1. Try Twitter syndication API with computed token (strict 1.8s timeout)
   try {
     const token = ((Number(tweetId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '');
-    const res = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${token}`);
+    const res = await fetchWithTimeout(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}&token=${token}`, {}, 1800);
     if (res.ok) {
       const data = await res.json();
       const mediaDetails = data.mediaDetails || [];
@@ -214,9 +259,9 @@ async function handleGetTweetMediaVideo(tweetId, sendResponse) {
     console.warn('[Screenshoter] Syndication API note:', e);
   }
 
-  // 1b. Try Twitter syndication API without token as fallback
+  // 1b. Try Twitter syndication API without token as fallback (strict 1.5s timeout)
   try {
-    const res = await fetch(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}`);
+    const res = await fetchWithTimeout(`https://cdn.syndication.twimg.com/tweet-result?id=${tweetId}`, {}, 1500);
     if (res.ok) {
       const data = await res.json();
       const mediaDetails = data.mediaDetails || [];
@@ -242,9 +287,9 @@ async function handleGetTweetMediaVideo(tweetId, sendResponse) {
     console.warn('[Screenshoter] Syndication API (no token) note:', e);
   }
 
-  // 2. Fallback to fxtwitter API
+  // 2. Fallback to fxtwitter API (strict 1.8s timeout)
   try {
-    const res = await fetch(`https://api.fxtwitter.com/status/${tweetId}`);
+    const res = await fetchWithTimeout(`https://api.fxtwitter.com/status/${tweetId}`, {}, 1800);
     if (res.ok) {
       const data = await res.json();
       const media = data?.tweet?.media;
@@ -264,57 +309,23 @@ async function handleGetTweetMediaVideo(tweetId, sendResponse) {
     console.warn('[Screenshoter] FxTwitter API note:', e);
   }
 
-  // 3. Fallback to fixupx API
-  try {
-    const res = await fetch(`https://api.fixupx.com/status/${tweetId}`);
-    if (res.ok) {
-      const data = await res.json();
-      const media = data?.tweet?.media;
-      if (media?.videos && media.videos.length > 0) {
-        const mp4 = media.videos[0].url;
-        if (mp4) {
-          sendResponse({
-            success: true,
-            videoUrl: mp4,
-            isGif: media.videos[0].type === 'gif'
-          });
-          return;
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('[Screenshoter] Fixupx API note:', e);
-  }
-
-  // 4. Fallback to vxtwitter API
-  try {
-    const res = await fetch(`https://api.vxtwitter.com/Twitter/status/${tweetId}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.media_URLs && data.media_URLs.length > 0) {
-        const mp4 = data.media_URLs.find(u => u.includes('.mp4')) || data.media_URLs[0];
-        if (mp4) {
-          sendResponse({
-            success: true,
-            videoUrl: mp4,
-            isGif: false
-          });
-          return;
-        }
-      }
-    }
-  } catch (e) {
-    console.warn('[Screenshoter] VxTwitter API note:', e);
-  }
-
   sendResponse({ success: false, error: 'Could not resolve media video URL' });
 }
 
 async function handleFetchVideoBlob(url, sendResponse) {
   try {
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, {}, 3500);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const contentLength = parseInt(res.headers.get('content-length') || '0', 10);
+    if (contentLength > 20 * 1024 * 1024) {
+      sendResponse({ success: false, error: 'Video too large for inline dataUrl' });
+      return;
+    }
     const blob = await res.blob();
+    if (blob.size > 20 * 1024 * 1024) {
+      sendResponse({ success: false, error: 'Video size exceeds IPC limit' });
+      return;
+    }
     const reader = new FileReader();
     reader.onloadend = () => {
       sendResponse({

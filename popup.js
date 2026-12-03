@@ -293,9 +293,12 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  let savedTimer = null;
   function showSaved() {
     saveIndicator.classList.add('visible');
-    setTimeout(() => {
+    if (savedTimer) clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => {
+      savedTimer = null;
       saveIndicator.classList.remove('visible');
     }, 1500);
   }
@@ -428,9 +431,15 @@ document.addEventListener('DOMContentLoaded', () => {
   if (showHideActionsToggleCheckbox) showHideActionsToggleCheckbox.addEventListener('change', saveSettings);
 
   function sendQuickAction(mode) {
+    saveSettings();
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       if (!tabs || !tabs[0] || !tabs[0].id) return;
-      chrome.tabs.sendMessage(tabs[0].id, { action: 'triggerCapture', mode }, () => {
+      chrome.tabs.sendMessage(tabs[0].id, {
+        action: 'triggerCapture',
+        mode,
+        settings: currentSettings
+      }, () => {
+        void chrome.runtime.lastError;
         window.close();
       });
     });
