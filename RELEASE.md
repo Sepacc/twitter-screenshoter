@@ -1,4 +1,4 @@
-# Release v1.3.6 — Changes Since v1.2.2
+# Release v1.3.7 — Changes Since v1.2.2
 
 [Русский](#русский) | [English](#english)
 
@@ -9,7 +9,7 @@
 
 Крупное обновление с полным переходом на новую вёрстку X/Twitter 2026 (Tailwind CSS + Base UI), исправлением всех багов скриншотов, веток и записи видео, а также оптимизацией производительности.
 
-### Главные изменения (v1.2.3 → v1.3.6)
+### Главные изменения (v1.2.3 → v1.3.7)
 
 #### 1. Поддержка новой вёрстки X/Twitter 2026
 - **Универсальный поиск постов и панелей действий**: поддержка как legacy `article[data-testid="tweet"]`, так и новой иерархии `article`, `.x-engagement-button`, `[data-engagement-action]`, `.x-middot-group` и виртуального скроллера `li[data-index]`.
@@ -43,7 +43,7 @@
 
 Major release adapting the extension to the 2026 X/Twitter layout (Tailwind CSS + Base UI), fixing screenshot, thread stitching, and video recording issues, and improving overall performance and stability.
 
-### Highlights (v1.2.3 → v1.3.6)
+### Highlights (v1.2.3 → v1.3.7)
 
 #### 1. Full 2026 X/Twitter Layout Support
 - **Universal Tweet & Action Bar Resolution**: supports both legacy `article[data-testid="tweet"]` and the new 2026 `article`, `.x-engagement-button`, `[data-engagement-action]`, `.x-middot-group`, and `li[data-index]` hierarchy.

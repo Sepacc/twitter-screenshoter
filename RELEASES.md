@@ -7,6 +7,17 @@
 <a name="english"></a>
 ## English
 
+### Version 1.3.7 (2026-12-08)
+
+#### Fixed Screenshot Button Appearing Inside Video Player Volume Slider
+* **Prevented Action Bar Misdetection on Video/Slider Controls**:
+  * Root Cause: When playing an original video inside an opened quote post and hovering the volume icon, X's 2026 Base UI mounts a volume slider inside `<div role="group">`. Previously, `findTweetActionBar()` contained a blind fallback (#3) that returned any non-poll `div[role="group"]` inside a nested quote `<article>`, causing the camera button to be injected directly into the volume slider pill.
+  * Removed the blind non-poll `div[role="group"]` fallback from `findTweetActionBar()`.
+  * Hardened `isGenuineActionBar()` to explicitly reject any `role="group"` inside video/media player controls (`[data-testid="videoPlayer"]`, `[data-testid="videoComponent"]`, `[data-press-control]`, `[class*="group/controls"]`) or containing sliders/progressbars/range inputs (`[role="slider"]`, `[role="progressbar"]`, `input[type="range"]`, `video`) or volume/audio aria-labels.
+  * Strengthened nested quote filtering in `getAllTweetElements()` to also skip child `<article>` elements containing `quoteCard`.
+
+---
+
 ### Version 1.3.6 (2026-11-27)
 
 #### Fixed Compositor Frame Sync, Root Scrollbar Capture & Self-Toast Leak
@@ -299,6 +310,17 @@
 
 <a name="русский"></a>
 ## Русский
+
+### Версия 1.3.7 (08.12.2026)
+
+#### Исправлено появление кнопки скриншота вместо слайдера громкости видео
+* **Исключено ложное распознавание слайдера звука и элементов плеера как панели действий**:
+  * Первопричина: При воспроизведении оригинального видео внутри открытого quote-поста и наведении на иконку звука Base UI монтирует слайдер громкости внутри `<div role="group">`. В `findTweetActionBar()` срабатывал слепой fallback №3, возвращавший любой `div[role="group"]` (кроме опросов) внутри вложенного `<article>` цитаты, из-за чего кнопка камеры вставлялась прямо внутрь слайдера звука.
+  * Слепой fallback на произвольный `div[role="group"]` удалён из `findTweetActionBar()`.
+  * В `isGenuineActionBar()` добавлено строгое исключение любых `role="group"` внутри видеоплеера (`[data-testid="videoPlayer"]`, `[data-testid="videoComponent"]`, `[data-press-control]`, `[class*="group/controls"]`), содержащих слайдеры/ползунки (`[role="slider"]`, `[role="progressbar"]`, `input[type="range"]`, `video`) или `aria-label` звука/громкости.
+  * В `getAllTweetElements()` усилена фильтрация вложенных `<article>` цитат (`art.contains(quoteCard)`).
+
+---
 
 ### Версия 1.3.6 (27.11.2026)
 

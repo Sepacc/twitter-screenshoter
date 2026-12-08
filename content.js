@@ -369,7 +369,7 @@
       const parentArt = art.parentElement && art.parentElement.closest('article');
       if (parentArt) {
         const quoteCard = findQuoteCard(parentArt);
-        if (quoteCard && (quoteCard === art || quoteCard.contains(art))) {
+        if (quoteCard && (quoteCard === art || quoteCard.contains(art) || art.contains(quoteCard))) {
           return false;
         }
         const ownBar = findTweetActionBar(art);
@@ -528,17 +528,29 @@
   }
 
   // Helper to determine if a role="group" element is the tweet's genuine action bar
-  // (reply, retweet, like, analytics, bookmark, share), strictly distinguishing it from polls and other controls
+  // (reply, retweet, like, analytics, bookmark, share), strictly distinguishing it from polls, sliders, and video controls
   function isGenuineActionBar(group, quoteCard = null) {
     if (!group || group.nodeType !== 1) return false;
     if (quoteCard && quoteCard.contains(group)) return false;
 
-    // Check aria-label for poll indicators
-    const aria = (group.getAttribute('aria-label') || '').toLowerCase();
-    if (aria.includes('poll') || aria.includes('опрос')) return false;
+    // Exclude video player / media control containers (e.g. Base UI volume slider, scrubber, player toolbar)
+    if (group.closest('[data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="videoPlayerControls"], [data-press-control], [class*="group/controls"]')) {
+      return false;
+    }
 
-    // Check for radio buttons, checkboxes or poll-specific items
-    if (group.querySelector('[role="radio"], [role="radiogroup"], input[type="radio"], [data-testid*="poll"]')) {
+    // Check aria-label for poll or media/slider indicators
+    const aria = (group.getAttribute('aria-label') || '').toLowerCase();
+    if (
+      aria.includes('poll') || aria.includes('опрос') ||
+      aria.includes('volume') || aria.includes('громкост') ||
+      aria.includes('slider') || aria.includes('seek') || aria.includes('scrubber') ||
+      aria.includes('video') || aria.includes('audio') || aria.includes('sound') || aria.includes('звук')
+    ) {
+      return false;
+    }
+
+    // Check for radio buttons, checkboxes, sliders, progressbars, or video elements
+    if (group.querySelector('[role="radio"], [role="radiogroup"], [role="slider"], [role="progressbar"], input[type="radio"], input[type="range"], [data-testid*="poll"], video')) {
       return false;
     }
 
@@ -584,7 +596,7 @@
     }
 
     // 2. Fallback: find any reply, retweet, or like button in the tweet (not in quote card and not media)
-    // and find its closest role="group" container strictly within tweetEl
+    // and find its closest genuine role="group" container strictly within tweetEl
     const actionButtons = tweetEl.querySelectorAll(
       '[data-engagement-action]:not([data-engagement-action="media"]), .x-engagement-button, [data-testid="reply"], [data-testid="like"], [data-testid="unlike"], [data-testid="retweet"], [data-testid="unretweet"], [data-testid="bookmark"], [data-testid="removeBookmark"]'
     );
@@ -592,19 +604,9 @@
       const btn = actionButtons[i];
       if (quoteCard && quoteCard.contains(btn)) continue;
       const grp = btn.closest('div[role="group"]');
-      if (grp && tweetEl.contains(grp) && (!quoteCard || !quoteCard.contains(grp))) {
+      if (grp && tweetEl.contains(grp) && (!quoteCard || !quoteCard.contains(grp)) && isGenuineActionBar(grp, quoteCard)) {
         return grp;
       }
-    }
-
-    // 3. Fallback: if data-testid buttons not found, find last group that is not a poll
-    for (let i = groups.length - 1; i >= 0; i--) {
-      const g = groups[i];
-      if (quoteCard && quoteCard.contains(g)) continue;
-      const aria = (g.getAttribute('aria-label') || '').toLowerCase();
-      if (aria.includes('poll') || aria.includes('опрос')) continue;
-      if (g.querySelector('[role="radio"], [role="radiogroup"], input[type="radio"], [data-testid*="poll"]')) continue;
-      return g;
     }
 
     return null;
