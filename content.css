@@ -389,11 +389,18 @@ body.tw-screenshot-capturing .hover\:bg-hover-faint:hover,
 body.tw-screenshot-capturing .hover\:bg-hover-subtle:hover,
 body.tw-screenshot-capturing [class*="hover:bg-"]:hover,
 body.tw-screenshot-capturing [class*="hover:bg-"]:active,
+body.tw-screenshot-capturing [class*="hover:not-has-"]:hover,
+body.tw-screenshot-capturing .embedded-tweet:hover,
 body.tw-screenshot-capturing [data-testid="cellInnerDiv"]:hover,
 body.tw-screenshot-capturing [data-testid="tweet"]:hover,
 body.tw-screenshot-capturing article:hover,
 body.tw-screenshot-capturing div:has(> article):hover,
 body.tw-screenshot-capturing div.cursor-pointer:hover {
+  background-color: transparent !important;
+}
+
+body.tw-screenshot-capturing [class*="before:bg-hover-"]::before {
+  opacity: 0 !important;
   background-color: transparent !important;
 }
 

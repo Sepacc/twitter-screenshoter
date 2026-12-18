@@ -1,6 +1,15 @@
 // background.js - Service Worker for X/Twitter Post Screenshoter
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (!message || typeof message !== 'object') {
+    return false;
+  }
+
+  if (message.action === 'ping') {
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.action === 'captureVisibleTab') {
     handleCaptureVisibleTab(sender, sendResponse);
     return true; // Keep message channel open for async response

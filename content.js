@@ -321,9 +321,24 @@
   // Helper: Sleep
   const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-  // Universal safe wrapper for chrome.runtime.sendMessage with timeout guarantee
-  function sendBackgroundMessage(msg, timeoutMs = 5000) {
-    return new Promise((resolve) => {
+  // Check if an error indicates extension reload / disconnected background worker
+  function isExtensionDisconnectedError(err) {
+    try {
+      if (!chrome.runtime?.id) return true;
+    } catch (e) {
+      return true;
+    }
+    const msg = (err?.message || String(err || '')).toLowerCase();
+    return (
+      msg.includes('context invalidated') ||
+      msg.includes('receiving end does not exist') ||
+      msg.includes('could not establish connection')
+    );
+  }
+
+  // Universal safe wrapper for chrome.runtime.sendMessage with timeout & MV3 service worker wake-up retry
+  async function sendBackgroundMessage(msg, timeoutMs = 5000, maxRetries = 2) {
+    const sendOnce = () => new Promise((resolve) => {
       let resolved = false;
       const timer = setTimeout(() => {
         if (!resolved) {
@@ -357,6 +372,26 @@
         }
       }
     });
+
+    const retryDelays = [150, 350];
+    let lastRes = null;
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      lastRes = await sendOnce();
+      if (lastRes && (lastRes.success || lastRes.online !== undefined || lastRes.zoom !== undefined || lastRes.ok)) {
+        return lastRes;
+      }
+      const errMsg = (lastRes?.error || '').toLowerCase();
+      const isTransientWakeError = (
+        errMsg.includes('receiving end does not exist') ||
+        errMsg.includes('message port closed') ||
+        errMsg.includes('could not establish connection')
+      );
+      if (!isTransientWakeError || attempt >= maxRetries) {
+        return lastRes;
+      }
+      await sleep(retryDelays[attempt] || 300);
+    }
+    return lastRes;
   }
 
   // Universal Tweet Element Selectors (supports legacy React Native for Web and new 2026 Tailwind/Base UI layout)
@@ -447,7 +482,7 @@
   // Check if tweet is a Quote Tweet
   function isQuoteTweet(tweetEl) {
     if (!tweetEl) return false;
-    if (tweetEl.querySelector('[data-testid="quoteTweetCard"]')) return true;
+    if (tweetEl.querySelector('[data-testid="quoteTweetCard"], .embedded-tweet')) return true;
 
     // In 2026 layout: multiple middot groups indicate a quoted post
     const middots = tweetEl.querySelectorAll('.x-middot-group');
@@ -458,7 +493,7 @@
 
     const quoteLinks = tweetEl.querySelectorAll('div[role="link"], div[tabindex="0"][role="link"], div.rounded-2xl.border, div.border-normal');
     for (const ql of quoteLinks) {
-      if (ql.querySelector('.x-middot-group, [data-testid="User-Name"]')) return true;
+      if (ql.querySelector('.x-middot-group, [data-testid="User-Name"], article')) return true;
     }
 
     const tweetTexts = tweetEl.querySelectorAll('[data-testid="tweetText"], .whitespace-pre-wrap');
@@ -471,9 +506,18 @@
   function findQuoteCard(tweetEl) {
     if (!tweetEl) return null;
 
-    // 1. Explicit quote tweet card testid
-    const explicitCard = tweetEl.querySelector('[data-testid="quoteTweetCard"]');
-    if (explicitCard) return explicitCard;
+    // 1. Explicit quote tweet card testid or Dec 2026 .embedded-tweet container
+    const explicitCard = tweetEl.querySelector('[data-testid="quoteTweetCard"], .embedded-tweet');
+    if (explicitCard && explicitCard !== tweetEl) return explicitCard;
+
+    // 1b. Nested <article> inside a bordered role="link" container (2026 focal quote posts where outer post has no .x-middot-group)
+    const nestedArt = tweetEl.querySelector('article');
+    if (nestedArt && nestedArt !== tweetEl) {
+      const cardWrap = nestedArt.closest('div[role="link"], div.rounded-2xl.border, div.border-normal');
+      if (cardWrap && tweetEl.contains(cardWrap) && cardWrap !== tweetEl) {
+        return cardWrap;
+      }
+    }
 
     // 2. In 2026 layout: find container holding the second .x-middot-group
     const middots = tweetEl.querySelectorAll('.x-middot-group');
@@ -487,6 +531,14 @@
         cur = cur.parentElement;
       }
       return secondAuthor.parentElement;
+    }
+
+    // 2b. Single .x-middot-group strictly inside a role="link" / rounded bordered card (focal quote post fallback)
+    if (middots.length === 1) {
+      const cardWrap = middots[0].closest('div[role="link"], div.rounded-2xl.border');
+      if (cardWrap && tweetEl.contains(cardWrap) && cardWrap !== tweetEl) {
+        return cardWrap;
+      }
     }
 
     // 3. Look for role="link" container that contains a second User-Name (quoted tweet author)
@@ -700,13 +752,17 @@
     return '';
   }
 
-  // Get tweet author handle accurately
+  // Get tweet author handle accurately (strictly excluding quoted tweet cards)
   function getAuthorHandle(tweetEl) {
     if (!tweetEl) return '';
+    const quoteCard = findQuoteCard(tweetEl);
+    const inQuote = (el) => !!(quoteCard && el && quoteCard.contains(el));
+    const reserved = ['status', 'home', 'explore', 'notifications', 'messages', 'i', 'compose', 'search', 'settings'];
 
-    // 1. Check 2026 layout .x-middot-group
-    const middot = tweetEl.querySelector('.x-middot-group');
-    if (middot) {
+    // 1. Check 2026 layout .x-middot-group (outside quote card)
+    const middots = tweetEl.querySelectorAll('.x-middot-group');
+    for (const middot of middots) {
+      if (inQuote(middot)) continue;
       for (const el of middot.querySelectorAll('span, a')) {
         const t = (el.textContent || '').trim();
         const m = t.match(/^@([a-zA-Z0-9_]{1,15})$/);
@@ -716,20 +772,21 @@
       for (const a of links) {
         const href = a.getAttribute('href') || '';
         const part = href.replace(/^https?:\/\/[^\/]+/, '').split('/')[1];
-        if (part && !['home', 'explore', 'notifications', 'messages', 'i', 'compose'].includes(part.toLowerCase())) {
+        if (part && !reserved.includes(part.toLowerCase())) {
           return part.replace(/[@]/g, '').toLowerCase();
         }
       }
     }
 
-    // 2. Check legacy data-testid="User-Name"
-    const userNameBlock = tweetEl.querySelector('[data-testid="User-Name"]');
-    if (userNameBlock) {
+    // 2. Check legacy data-testid="User-Name" (outside quote card)
+    const userNameBlocks = tweetEl.querySelectorAll('[data-testid="User-Name"]');
+    for (const userNameBlock of userNameBlocks) {
+      if (inQuote(userNameBlock)) continue;
       const link = userNameBlock.querySelector('a[href^="/"]');
       if (link) {
         const href = link.getAttribute('href') || '';
         const part = href.split('/')[1];
-        if (part && !['home', 'explore', 'notifications', 'messages', 'i'].includes(part.toLowerCase())) {
+        if (part && !reserved.includes(part.toLowerCase())) {
           return part.replace(/[@]/g, '').toLowerCase();
         }
       }
@@ -738,18 +795,33 @@
       if (match && match[1]) return match[1].toLowerCase();
     }
 
-    // 3. Avatar link (both 2026 and legacy)
-    const avatarLink = tweetEl.querySelector('.x-avatar a[href], [data-post-avatar] a[href], div[data-testid^="UserAvatar"] a[href^="/"]');
-    if (avatarLink) {
-      const parts = (avatarLink.getAttribute('href') || '').replace(/^https?:\/\/[^\/]+/, '').split('/');
-      if (parts[1]) return parts[1].replace(/[@]/g, '').toLowerCase();
+    // 3. Check 2026 focal post header @handle spans/links (outside quote card and tweet body text)
+    const handleCandidates = tweetEl.querySelectorAll('a[href] span, a.x-link[href]');
+    for (const el of handleCandidates) {
+      if (inQuote(el)) continue;
+      if (el.closest('[data-testid="tweetText"], .whitespace-pre-wrap, form')) continue;
+      const t = (el.textContent || '').trim();
+      const m = t.match(/^@([a-zA-Z0-9_]{1,15})$/);
+      if (m) return m[1].toLowerCase();
     }
 
-    // 4. Fallback to general user link
-    const userLink = tweetEl.querySelector('a[href^="/"][role="link"], a.x-link[href^="https://x.com/"]');
-    if (userLink) {
+    // 4. Avatar link (both 2026 and legacy, outside quote card)
+    const avatarLinks = tweetEl.querySelectorAll('.x-avatar a[href], [data-post-avatar] a[href], div[data-testid^="UserAvatar"] a[href^="/"]');
+    for (const avatarLink of avatarLinks) {
+      if (inQuote(avatarLink)) continue;
+      const parts = (avatarLink.getAttribute('href') || '').replace(/^https?:\/\/[^\/]+/, '').split('/');
+      if (parts[1] && !reserved.includes(parts[1].toLowerCase())) {
+        return parts[1].replace(/[@]/g, '').toLowerCase();
+      }
+    }
+
+    // 5. Fallback to general user link (outside quote card)
+    const userLinks = tweetEl.querySelectorAll('a[href^="/"][role="link"], a.x-link[href^="https://x.com/"], a.x-link[href^="/"]');
+    for (const userLink of userLinks) {
+      if (inQuote(userLink)) continue;
+      if (userLink.closest('[data-testid="tweetText"], .whitespace-pre-wrap, form')) continue;
       const parts = (userLink.getAttribute('href') || '').replace(/^https?:\/\/[^\/]+/, '').split('/');
-      if (parts[1] && !['status', 'home', 'explore', 'i'].includes(parts[1].toLowerCase())) {
+      if (parts[1] && !reserved.includes(parts[1].toLowerCase())) {
         return parts[1].replace(/[@]/g, '').toLowerCase();
       }
     }
@@ -2354,11 +2426,17 @@
       .hover\\:bg-hover-subtle:hover,
       [class*="hover:bg-"]:hover,
       [class*="hover:bg-"]:active,
+      [class*="hover:not-has-"]:hover,
+      .embedded-tweet:hover,
       [data-testid="cellInnerDiv"]:hover,
       [data-testid="tweet"]:hover,
       article:hover,
       div:has(> article):hover,
       div.cursor-pointer:hover {
+        background-color: transparent !important;
+      }
+      [class*="before:bg-hover-"]::before {
+        opacity: 0 !important;
         background-color: transparent !important;
       }
     `;
@@ -3378,7 +3456,7 @@
     } catch (err) {
       console.error('[Screenshoter] Capture error:', err);
       progressToast.close();
-      const isContextInvalidated = err?.message?.includes('context invalidated') || !chrome.runtime?.id;
+      const isContextInvalidated = isExtensionDisconnectedError(err);
       showToast({
         title: isContextInvalidated ? t('toastExpUpdated') : t('toastSingleError'),
         subtitle: isContextInvalidated ? t('toastExpUpdatedSub') : (err.message || t('toastSingleErrorSub')),
@@ -4482,7 +4560,7 @@
       console.error('[Screenshoter] Video recording error:', err);
       if (recToast) recToast.close();
       prepToast.close();
-      const isContextInvalidated = err?.message?.includes('context invalidated') || !chrome.runtime?.id;
+      const isContextInvalidated = isExtensionDisconnectedError(err);
       showToast({
         title: isContextInvalidated ? t('toastExpUpdated') : t('toastRecError'),
         subtitle: isContextInvalidated ? t('toastExpUpdatedSub') : (err.message || t('toastRecErrorSub')),
@@ -4827,7 +4905,7 @@
     } catch (err) {
       console.error('[Screenshoter] Thread capture error:', err);
       progressToast.close();
-      const isContextInvalidated = err?.message?.includes('context invalidated') || !chrome.runtime?.id;
+      const isContextInvalidated = isExtensionDisconnectedError(err);
       showToast({
         title: isContextInvalidated ? t('toastExpUpdated') : t('toastThreadError'),
         subtitle: isContextInvalidated ? t('toastExpUpdatedSub') : (err.message || t('toastThreadErrorSub')),

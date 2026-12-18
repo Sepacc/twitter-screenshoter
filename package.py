@@ -102,8 +102,18 @@ def package_extension():
                 pass
 
         with zipfile.ZipFile(target, 'w', zipfile.ZIP_DEFLATED) as zf:
+            is_chrome_pkg = (target == chrome_zip)
             for full_path, arc_name in files_to_pack:
-                zf.write(full_path, arcname=arc_name)
+                if arc_name == 'manifest.json':
+                    pkg_manifest = json.loads(json.dumps(manifest_data))
+                    if is_chrome_pkg:
+                        # Chrome MV3 strictly uses background.service_worker; remove Firefox-only background.scripts
+                        if isinstance(pkg_manifest.get('background'), dict):
+                            pkg_manifest['background'].pop('scripts', None)
+                        pkg_manifest.pop('browser_specific_settings', None)
+                    zf.writestr(arc_name, json.dumps(pkg_manifest, indent=2, ensure_ascii=False) + '\n')
+                else:
+                    zf.write(full_path, arcname=arc_name)
 
         size_kb = target.stat().st_size // 1024
         print(f"  [{target.suffix.upper().replace('.', '')}] {target.name} ({size_kb} KB)")

@@ -7,6 +7,21 @@
 <a name="english"></a>
 ## English
 
+### Version 1.3.8 (2026-12-18)
+
+#### MV3 Service Worker Auto-Retry & Dec 2026 X Layout Adaptation (`.embedded-tweet`)
+* **Fixed `"Could not establish connection. Receiving end does not exist."` Screenshot Error**:
+  * Added automatic retry with backoff (`150ms`, `350ms`) inside `sendBackgroundMessage()` to transparently wake suspended/restarting MV3 Service Workers and Firefox Event Pages before failing.
+  * Added `isExtensionDisconnectedError()` so if the extension was reloaded/updated without refreshing the open X tab, the toast clearly prompts the user to press F5 instead of showing a raw connection error.
+  * Hardened `background.js` message listener against null/malformed payloads and added a lightweight `ping` handler.
+  * Updated `package.py` so Chrome release archives (`-chrome.zip`) contain a strictly Chrome-clean MV3 `manifest.json` (removing Firefox-only `background.scripts` and `browser_specific_settings`), while Firefox `.xpi` retains full Gecko support.
+* **Adapted to Dec 2026 X/Twitter Layout Update (`.embedded-tweet` & `before:bg-hover-*`)**:
+  * Updated `isQuoteTweet()` and `findQuoteCard()` to detect `.embedded-tweet` and nested `<article>` quote containers on focal quote posts (where the outer focal tweet has no `.x-middot-group` and only the quoted tweet has one).
+  * Fixed `getAuthorHandle()` and `getTweetOwnStatusId()` to strictly exclude quoted tweet cards (`findQuoteCard(tweetEl)`), fixing wrong `@handle` / status ID extraction and quote-crop behavior on opened quote posts.
+  * Updated hover-reset CSS (`content.css` & `preparePageForCapture()`) to neutralize new Dec 2026 `before:bg-hover-subtle` pseudo-elements and `.embedded-tweet:hover` / `hover:not-has-*` background tints during capture.
+
+---
+
 ### Version 1.3.7 (2026-12-08)
 
 #### Fixed Screenshot Button Appearing Inside Video Player Volume Slider
@@ -310,6 +325,21 @@
 
 <a name="русский"></a>
 ## Русский
+
+### Версия 1.3.8 (18.12.2026)
+
+#### Автоповтор MV3 Service Worker и адаптация под декабрьское обновление вёрстки X 2026 (`.embedded-tweet`)
+* **Исправлена ошибка `"Could not establish connection. Receiving end does not exist."`**:
+  * В `sendBackgroundMessage()` добавлены автоматические повторные попытки с паузами (`150мс`, `350мс`) для мягкого пробуждения уснувшего MV3 Service Worker / Event Page.
+  * Добавлен хелпер `isExtensionDisconnectedError()`: если расширение было обновлено или перезагружено без перезагрузки открытой вкладки X, вместо сырой ошибки соединения показывается понятное уведомление с просьбой обновить страницу (`F5`).
+  * В `background.js` добавлена защита от пустых/некорректных сообщений и обработчик `ping`.
+  * `package.py` теперь собирает Chrome-архив (`-chrome.zip`) с чистым Chrome MV3 `manifest.json` (без Firefox-полей `background.scripts` и `browser_specific_settings`), сохраняя их в `.xpi` для Firefox/Zen.
+* **Адаптация под декабрьское обновление вёрстки X 2026 (`.embedded-tweet` и `before:bg-hover-*`)**:
+  * В `isQuoteTweet()` и `findQuoteCard()` добавлено распознавание контейнера `.embedded-tweet` и вложенных `<article>` цитат на открытых quote-постах (где у внешнего поста нет `.x-middot-group`, а у цитаты есть один).
+  * Исправлены `getAuthorHandle()` и `getTweetOwnStatusId()` — элементы внутри `findQuoteCard(tweetEl)` теперь строго исключаются, благодаря чему на открытых quote-постах снова определяются правильный `@handle`, ID поста и работает обрезка цитаты.
+  * В `content.css` и `preparePageForCapture()` добавлено отключение новых hover-эффектов (`before:bg-hover-subtle`, `.embedded-tweet:hover`, `hover:not-has-*`) во время съёмки.
+
+---
 
 ### Версия 1.3.7 (08.12.2026)
 
