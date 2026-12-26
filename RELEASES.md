@@ -7,6 +7,19 @@
 <a name="english"></a>
 ## English
 
+### Version 1.3.9 (2026-12-26)
+
+#### Higher-Resolution Threads, Full-Width Zoom & Hide Translation Badges
+* **Fixed Low Pixel Resolution / Squeezed Column on Long Threads & High Zoom**:
+  * Root Cause: At high zoom levels (`3x` on 1080p or `2.2x` on 1366×768), X's 72px left navigation rail stayed visible and squeezed the 600px tweet column down to `519px` (or `499px`), cutting horizontal pixels by 10–18% and forcing narrower text wrapping on long threads. Additionally, zoom was previously computed via `originalZoom * scaleFactor` using `window.screen.width` instead of true physical viewport width and OS DPR, causing under-zooming when a tab was zoomed out or unwanted downscaling on 125%/150% Windows DPI.
+  * Hid the left navigation rail and right sidebar during clean capture (`preparePageForCapture()`), keeping the full `598px` tweet column intact (`~1794px` native width at `3x` on 1080p, `~1316px` at `2.2x` on 1366×768).
+  * Added `applyCaptureZoom()` using true physical viewport width (`clientWidth * devicePixelRatio`), absolute target zoom (`desiredEffectiveDpr / osDpr`), DPR settle polling, and a no-downscale guard for sharper native HiDPI captures.
+  * Added a **`4x Max` (~2400px)** scale option in popup settings for long threads and 1440p/4K displays, and eliminated redundant intermediate PNG encoding in `stitchThreadCanvases()` (`skipEncode: true`) to speed up long thread stitching.
+* **Hidden `"Show translation"` & `"Translated from ..."` Badges**:
+  * Added `hideTranslationBadges()` (in `preparePageForCapture()` and `captureSingleTweetCanvas()`) and CSS rules in `content.css` to cleanly hide `"Show translation"`, `"Translated from ..."`, `"Show original"`, `"Translate post"`, localized Russian variants (`"Показать перевод"`, `"Переведено с ..."`), and the automatic-translation gear icon (`aria-label="About automatic translation"`) across parent posts, focal posts, replies, and quoted tweets without leaving blank gaps or touching post text.
+
+---
+
 ### Version 1.3.8 (2026-12-18)
 
 #### MV3 Service Worker Auto-Retry & Dec 2026 X Layout Adaptation (`.embedded-tweet`)
@@ -325,6 +338,19 @@
 
 <a name="русский"></a>
 ## Русский
+
+### Версия 1.3.9 (26.12.2026)
+
+#### Повышенное разрешение длинных тредов, полный зум и скрытие бейджей перевода
+* **Исправлено низкое разрешение и сжатие колонки на длинных тредах**:
+  * Причина: на высоком масштабе (`3x` на 1080p или `2.2x` на 1366×768) левая панель навигации X (72px) оставалась на экране и сжимала колонку твита с 600px до `519px` (или `499px`), урезая итоговые пиксели по ширине и делая длинные треды ещё уже и длиннее. Кроме того, зум считался через `originalZoom * scaleFactor` от `screen.width`, что при уменьшенном масштабе вкладки давало мыло, а при 125%/150% DPI Windows приводило к лишнему даунскейлу.
+  * Во время съёмки теперь временно скрываются левая навигационная колонка и правый сайдбар (`preparePageForCapture()`), благодаря чему колонка твита сохраняет полные `598px` (`~1794px` нативных пикселей на `3x` при 1080p).
+  * Добавлена единая функция `applyCaptureZoom()` с расчётом от реальной физической ширины viewport, абсолютным зумом (`desiredEffectiveDpr / osDpr`), ожиданием применения `devicePixelRatio` и отказом от даунскейла более чётких HiDPI-снимков.
+  * В настройки добавлен режим **`4x Max` (~2400px)** для длинных тредов и экранов 2K/4K, а в `stitchThreadCanvases()` убрано двойное кодирование PNG (`skipEncode: true`) для ускорения склейки длинных веток.
+* **Убраны бейджи «Show translation» и «Translated from ...»**:
+  * Добавлена функция `hideTranslationBadges()` (в `preparePageForCapture()` и `captureSingleTweetCanvas()`) и CSS-правила в `content.css`, полностью скрывающие строки `"Show translation"`, `"Translated from ..."`, `"Show original"`, `"Translate post"`, русские варианты (`"Показать перевод"`, `"Переведено с ..."`) и значок шестерёнки автоперевода (`aria-label="About automatic translation"`) во всех постах, ветках и вложенных цитатах без пустых отступов и без влияния на текст поста.
+
+---
 
 ### Версия 1.3.8 (18.12.2026)
 

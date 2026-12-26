@@ -2256,7 +2256,84 @@
     return freezeVideosInContainer(container);
   }
 
-  // Helper to remove sticky headers, back button, "Relevant", "View quotes", reply boxes
+  // Helper: Hide "Show translation", "Translated from ...", "Show original" and automatic translation gear badges
+  function hideTranslationBadges(rootEl, hideFn) {
+    if (!rootEl || !hideFn) return;
+
+    const isUnsafeToHideRow = (el) => {
+      if (!el || el === rootEl || el === document.body || el === document.documentElement) return true;
+      if (el.tagName === 'ARTICLE' || el.tagName === 'MAIN' || el.tagName === 'SECTION') return true;
+      if (
+        el.querySelector &&
+        el.querySelector('article, .embedded-tweet, [data-testid="tweetText"], .whitespace-pre-wrap, [data-testid="User-Name"], .x-middot-group, [role="group"], [data-testid="card.wrapper"], time, a[href*="/status/"], img, video')
+      ) {
+        return true;
+      }
+      return (el.textContent || '').trim().length > 120;
+    };
+
+    const findCompactBadgeRow = (el) => {
+      let target = el;
+      let cur = el.parentElement;
+      for (let depth = 0; depth < 3 && cur; depth++) {
+        if (isUnsafeToHideRow(cur)) break;
+        target = cur;
+        cur = cur.parentElement;
+      }
+      return target;
+    };
+
+    const isInsideProtectedContent = (el) => {
+      if (!el || !el.closest) return false;
+      if (el.closest('[data-testid="tweetText"], .whitespace-pre-wrap, [data-testid="User-Name"], .x-middot-group')) {
+        return true;
+      }
+      if (isActionBarElement(el)) return true;
+      return false;
+    };
+
+    // 1. Direct selector match (2026 auto-translation settings gear & legacy testid)
+    const directTargets = rootEl.querySelectorAll(
+      '[data-testid="tweetTranslation"], button[aria-label="About automatic translation"], button[aria-label*="automatic translation" i], button[aria-label*="автоматическ" i][aria-label*="перевод" i]'
+    );
+    for (const el of directTargets) {
+      if (isInsideProtectedContent(el)) continue;
+      hideFn(findCompactBadgeRow(el));
+    }
+
+    // 2. Text-based match inside tweets (covers "Show translation", "Translated from ...", "Show original", Russian/legacy variants, and quoted tweets)
+    const scope = (rootEl.tagName === 'ARTICLE')
+      ? rootEl.querySelectorAll('button, div[role="button"], span')
+      : rootEl.querySelectorAll('article button, article div[role="button"], article span');
+
+    for (const el of scope) {
+      if (el.children.length > 3) continue;
+      const txt = (el.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!txt || txt.length > 80) continue;
+      const isTranslationLabel = (
+        txt === 'show translation' ||
+        txt === 'translate post' ||
+        txt === 'translate tweet' ||
+        txt === 'show original' ||
+        txt === 'see original' ||
+        txt === 'hide translation' ||
+        txt.startsWith('translated from ') ||
+        txt.startsWith('translated by ') ||
+        txt === 'показать перевод' ||
+        txt === 'перевести пост' ||
+        txt === 'перевести твит' ||
+        txt === 'показать оригинал' ||
+        txt === 'скрыть перевод' ||
+        txt.startsWith('переведено с ') ||
+        txt.startsWith('перевод с ')
+      );
+      if (!isTranslationLabel) continue;
+      if (isInsideProtectedContent(el)) continue;
+      hideFn(findCompactBadgeRow(el));
+    }
+  }
+
+  // Helper to remove sticky headers, back button, "Relevant", "View quotes", reply boxes, sidebars and translation badges
   function preparePageForCapture(tweetEl) {
     const restores = [];
 
@@ -2273,6 +2350,22 @@
         el.style.display = prevDisplay;
       });
     };
+
+    // 0. Hide left navigation rail & right sidebar during capture so the 600px tweet column
+    // is never squeezed at high zoom levels (e.g. 3x on 1080p or 2.2x on 1366x768)
+    const mainCol = document.querySelector('main');
+    if (mainCol && (!tweetEl || mainCol.contains(tweetEl))) {
+      let cur = mainCol;
+      for (let depth = 0; depth < 3 && cur && cur.parentElement && cur.parentElement !== document.body; depth++) {
+        const parent = cur.parentElement;
+        for (const sib of parent.children) {
+          if (sib !== cur && !sib.contains(mainCol) && (!tweetEl || !sib.contains(tweetEl)) && !sib.querySelector('article')) {
+            hideEl(sib);
+          }
+        }
+        cur = parent;
+      }
+    }
 
     // 1. Find and hide back button / "<- Post" header
     const backBtns = document.querySelectorAll(
@@ -2416,6 +2509,9 @@
       const btn = gb.closest('button, [role="button"], a') || gb;
       hideEl(btn);
     }
+
+    // Hide "Show translation", "Translated from ...", and automatic translation gear badges
+    hideTranslationBadges(document, hideEl);
 
     // Disable hover and faint backgrounds across the page during capture to prevent split-tone seams
     const hoverResetStyle = document.createElement('style');
@@ -2594,6 +2690,9 @@
         const btn = gb.closest('button, [role="button"], a') || gb;
         hideLocal(btn);
       }
+
+      // Hide "Show translation", "Translated from ...", and automatic translation gear badges inside this tweet & quoted tweets
+      hideTranslationBadges(tweetEl, hideLocal);
 
       // Hide our screenshot buttons, third-party download buttons (Media Harvest, etc.) and badges inside this tweet
       const tweetBadges = tweetEl.querySelectorAll(
@@ -3200,15 +3299,16 @@
   }
 
   // Stitch multiple tweet canvases vertically without Base64 overhead
-  async function stitchThreadCanvases(tweetResults, sampleTweetEl) {
+  async function stitchThreadCanvases(tweetResults, sampleTweetEl, options = {}) {
+    const { skipEncode = false } = (options || {});
     if (!tweetResults || tweetResults.length === 0) {
       throw new Error('Нет фрагментов ветки для объединения');
     }
 
     if (tweetResults.length === 1) {
       const c = tweetResults[0].canvas;
-      const dataUrl = c.toDataURL('image/png');
-      const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+      const dataUrl = skipEncode ? null : c.toDataURL('image/png');
+      const blob = skipEncode ? null : await new Promise(r => c.toBlob(r, 'image/png'));
       return {
         canvas: c,
         dataUrl,
@@ -3291,8 +3391,8 @@
       }
     }
 
-    const dataUrl = masterCanvas.toDataURL('image/png');
-    const blob = await new Promise(r => masterCanvas.toBlob(r, 'image/png'));
+    const dataUrl = skipEncode ? null : masterCanvas.toDataURL('image/png');
+    const blob = skipEncode ? null : await new Promise(r => masterCanvas.toBlob(r, 'image/png'));
 
     return {
       canvas: masterCanvas,
@@ -3322,6 +3422,60 @@
     return scaled;
   }
 
+  // Helper: Apply optimal absolute browser zoom for crisp native capture without squeezing the 600px tweet column
+  async function applyCaptureZoom(rawScale) {
+    let originalZoom = 1.0;
+    let appliedZoom = false;
+    const desiredScale = Math.max(1, Number(rawScale) || 2);
+
+    try {
+      const zoomRes = await sendBackgroundMessage({ action: 'getZoom' });
+      originalZoom = (zoomRes && Number.isFinite(zoomRes.zoom) && zoomRes.zoom > 0) ? zoomRes.zoom : 1.0;
+
+      const currentDpr = window.devicePixelRatio || 1;
+      const osDpr = Math.max(0.5, currentDpr / originalZoom);
+      const cssViewportW = document.documentElement.clientWidth || window.innerWidth || window.screen.width || 1920;
+      const physViewportW = Math.round(cssViewportW * currentDpr);
+
+      // With left nav and right sidebar hidden during capture, X's 600px tweet column fits cleanly down to ~604 CSS px
+      const maxSafeEffectiveDpr = Math.max(1, Math.floor((physViewportW / 604) * 10) / 10);
+      const desiredEffectiveDpr = Math.min(desiredScale, maxSafeEffectiveDpr);
+      const targetZoom = Math.min(5.0, Math.max(0.25, Math.round((desiredEffectiveDpr / osDpr) * 100) / 100));
+
+      if (Math.abs(targetZoom - originalZoom) > 0.03) {
+        let setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: targetZoom });
+        if (!setRes?.success) {
+          await sleep(100);
+          setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: targetZoom });
+        }
+        if (setRes?.success) {
+          appliedZoom = true;
+          const expectedDpr = osDpr * targetZoom;
+          const waitStart = Date.now();
+          while (Date.now() - waitStart < 450) {
+            if (Math.abs((window.devicePixelRatio || 1) - expectedDpr) < 0.08) break;
+            await sleep(30);
+          }
+          await sleep(140);
+        }
+      }
+    } catch (zErr) {
+      console.warn('[Screenshoter] Zoom adjustment failed:', zErr);
+    }
+
+    return {
+      originalZoom,
+      appliedZoom,
+      restoreZoom: async () => {
+        if (appliedZoom && originalZoom) {
+          try {
+            await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom });
+          } catch (e) {}
+        }
+      }
+    };
+  }
+
   let isScreenshotInProgress = false;
 
   // Main Screenshot Flow: Single Tweet
@@ -3341,14 +3495,10 @@
     }
     const meta = getTweetMeta(tweetEl);
     const rawScale = Math.max(1, Number(config.scale) || 2);
-    const screenWidth = window.screen.width || 1920;
-    const maxSafeScale = Math.max(1, Math.floor((screenWidth / 620) * 10) / 10);
-    const scaleFactor = Math.min(rawScale, maxSafeScale);
-    let originalZoom = 1.0;
 
     const progressToast = showToast({
       title: t('toastSinglePrep'),
-      subtitle: scaleFactor > 1 ? t('toastSingleRenderingHiRes', scaleFactor) : (isQuote ? t('toastSingleQuoteText') : t('toastSingleAlign')),
+      subtitle: rawScale > 1 ? t('toastSingleRenderingHiRes', rawScale) : (isQuote ? t('toastSingleQuoteText') : t('toastSingleAlign')),
       loading: true,
       duration: 0
     });
@@ -3358,26 +3508,16 @@
     const originalPaddingBottom = document.body.style.paddingBottom;
     const originalMinHeight = document.body.style.minHeight;
     let restoreElements = null;
+    let zoomHandle = null;
 
     try {
-      if (scaleFactor > 1) {
-        try {
-          const zoomRes = await sendBackgroundMessage({ action: 'getZoom' });
-          originalZoom = zoomRes?.zoom || 1.0;
-          let setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
-          if (!setRes?.success) {
-            await sleep(100);
-            setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
-          }
-          await sleep(220);
-        } catch (zErr) {
-          console.warn('[Screenshoter] Zoom adjustment failed:', zErr);
-        }
-      }
-
       restoreElements = preparePageForCapture(tweetEl);
       document.documentElement.classList.add('tw-screenshot-capturing');
       document.body.classList.add('tw-screenshot-capturing');
+
+      if (rawScale > 1) {
+        zoomHandle = await applyCaptureZoom(rawScale);
+      }
 
       const viewportHeight = window.innerHeight;
       document.body.style.minHeight = (document.body.scrollHeight + viewportHeight * 2) + 'px';
@@ -3405,7 +3545,10 @@
       const targetW = Math.round(baseW * targetScale);
       const targetH = Math.round(baseH * targetScale);
 
-      if (Math.abs(finalCanvas.width - targetW) > 2 || Math.abs(finalCanvas.height - targetH) > 2) {
+      const needsResize = (targetScale <= 1)
+        ? (Math.abs(finalCanvas.width - targetW) > 2 || Math.abs(finalCanvas.height - targetH) > 2)
+        : (finalCanvas.width < targetW - 2 || finalCanvas.height < targetH - 2);
+      if (needsResize) {
         finalCanvas = scaleCanvasToTarget(finalCanvas, targetW, targetH);
         finalWidth = finalCanvas.width;
         finalHeight = finalCanvas.height;
@@ -3465,10 +3608,8 @@
       });
     } finally {
       isScreenshotInProgress = false;
-      if (scaleFactor > 1 && originalZoom) {
-        try {
-          await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom });
-        } catch (e) {}
+      if (zoomHandle) {
+        await zoomHandle.restoreZoom();
       }
       if (restoreElements) {
         try { restoreElements(); } catch (e) {}
@@ -4625,10 +4766,6 @@
 
     const { targetCount = null, mode = 'last' } = (typeof options === 'object' && options !== null) ? options : {};
     const rawScale = Math.max(1, Number(config.scale) || 2);
-    const screenWidth = window.screen.width || 1920;
-    const maxSafeScale = Math.max(1, Math.floor((screenWidth / 620) * 10) / 10);
-    const scaleFactor = Math.min(rawScale, maxSafeScale);
-    let originalZoom = 1.0;
 
     const match = window.location.pathname.match(/\/status\/(\d+)/);
     const pageStatusId = match ? match[1] : null;
@@ -4647,29 +4784,19 @@
     const originalMinHeight = document.body.style.minHeight;
     let restoreElements = null;
     let unfreezeDocumentVideos = null;
+    let zoomHandle = null;
 
     try {
       // Freeze all existing videos across the document so background playback doesn't cause drift or tearing
       unfreezeDocumentVideos = freezeVideosInContainer(document);
 
-      if (scaleFactor > 1) {
-        try {
-          const zoomRes = await sendBackgroundMessage({ action: 'getZoom' });
-          originalZoom = zoomRes?.zoom || 1.0;
-          let setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
-          if (!setRes?.success) {
-            await sleep(100);
-            setRes = await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom * scaleFactor });
-          }
-          await sleep(220);
-        } catch (zErr) {
-          console.warn('[Screenshoter] Zoom adjustment failed:', zErr);
-        }
-      }
-
       restoreElements = preparePageForCapture(originTweetEl);
       document.documentElement.classList.add('tw-screenshot-capturing');
       document.body.classList.add('tw-screenshot-capturing');
+
+      if (rawScale > 1) {
+        zoomHandle = await applyCaptureZoom(rawScale);
+      }
 
       const viewportHeight = window.innerHeight;
       document.body.style.minHeight = (document.body.scrollHeight + viewportHeight * 5) + 'px';
@@ -4831,8 +4958,8 @@
         subtitle: t('toastThreadStitchingSub', tweetsToStitch.length)
       });
 
-      // Direct Canvas stitching
-      const finalResult = await stitchThreadCanvases(tweetsToStitch, originTweetEl);
+      // Direct Canvas stitching (skip redundant intermediate PNG encoding)
+      const finalResult = await stitchThreadCanvases(tweetsToStitch, originTweetEl, { skipEncode: true });
       let threadCanvas = finalResult.canvas;
       let finalWidth = finalResult.width;
       let finalHeight = finalResult.height;
@@ -4843,7 +4970,10 @@
       const targetW = Math.round(baseW * targetScale);
       const targetH = Math.round(baseH * targetScale);
 
-      if (Math.abs(threadCanvas.width - targetW) > 2 || Math.abs(threadCanvas.height - targetH) > 2) {
+      const needsResize = (targetScale <= 1)
+        ? (Math.abs(threadCanvas.width - targetW) > 2 || Math.abs(threadCanvas.height - targetH) > 2)
+        : (threadCanvas.width < targetW - 2 || threadCanvas.height < targetH - 2);
+      if (needsResize) {
         threadCanvas = scaleCanvasToTarget(threadCanvas, targetW, targetH);
         finalWidth = threadCanvas.width;
         finalHeight = threadCanvas.height;
@@ -4914,10 +5044,8 @@
       });
     } finally {
       isScreenshotInProgress = false;
-      if (scaleFactor > 1 && originalZoom) {
-        try {
-          await sendBackgroundMessage({ action: 'setZoom', zoom: originalZoom });
-        } catch (e) {}
+      if (zoomHandle) {
+        await zoomHandle.restoreZoom();
       }
       if (unfreezeDocumentVideos) {
         try { unfreezeDocumentVideos(); } catch (e) {}

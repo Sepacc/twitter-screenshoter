@@ -369,7 +369,14 @@ body.tw-screenshot-capturing button[aria-label="Follow"],
 body.tw-screenshot-capturing button[aria-label*="Follow @" i],
 body.tw-screenshot-capturing button[aria-label*="More"]:not(div[role="group"] *),
 body.tw-screenshot-capturing button[aria-label*="Ещё"]:not(div[role="group"] *),
-body.tw-screenshot-capturing [data-testid="caret"] {
+body.tw-screenshot-capturing [data-testid="caret"],
+body.tw-screenshot-capturing [data-testid="tweetTranslation"],
+body.tw-screenshot-capturing button[aria-label="About automatic translation"],
+body.tw-screenshot-capturing button[aria-label*="automatic translation" i],
+body.tw-screenshot-capturing button[aria-label*="автоматическ" i][aria-label*="перевод" i],
+body.tw-screenshot-capturing div:has(> button[aria-label="About automatic translation"]),
+body.tw-screenshot-capturing div:has(> button[aria-label*="automatic translation" i]),
+body.tw-screenshot-capturing div:has(> button[aria-label*="автоматическ" i][aria-label*="перевод" i]) {
   display: none !important;
 }
 

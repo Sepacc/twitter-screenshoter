@@ -1,4 +1,4 @@
-# Release v1.3.8 — Changes Since v1.2.2
+# Release v1.3.9 — Changes Since v1.2.2
 
 [Русский](#русский) | [English](#english)
 
@@ -9,7 +9,11 @@
 
 Крупное обновление с полным переходом на новую вёрстку X/Twitter 2026 (Tailwind CSS + Base UI), исправлением всех багов скриншотов, веток и записи видео, а также оптимизацией производительности.
 
-### Главные изменения (v1.2.3 → v1.3.8)
+### Главные изменения (v1.2.3 → v1.3.9)
+
+#### 0. Новое в v1.3.9 (26.12.2026)
+- **Чёткие длинные треды без сжатия колонки + режим `4x Max` (~2400px)**: во время съёмки скрываются левая панель навигации и правый сайдбар X, исправлена математика абсолютного зума и HiDPI (`applyCaptureZoom`), убрано двойное кодирование PNG при склейке длинных веток.
+- **Скрытие бейджей перевода**: со скриншотов и записей (включая ветки и цитаты) автоматически убираются «Show translation», «Translated from ...», «Show original», русские аналоги и шестерёнка автоперевода.
 
 #### 1. Поддержка новой вёрстки X/Twitter 2026
 - **Универсальный поиск постов и панелей действий**: поддержка как legacy `article[data-testid="tweet"]`, так и новой иерархии `article`, `.x-engagement-button`, `[data-engagement-action]`, `.x-middot-group` и виртуального скроллера `li[data-index]`.
@@ -43,7 +47,11 @@
 
 Major release adapting the extension to the 2026 X/Twitter layout (Tailwind CSS + Base UI), fixing screenshot, thread stitching, and video recording issues, and improving overall performance and stability.
 
-### Highlights (v1.2.3 → v1.3.8)
+### Highlights (v1.2.3 → v1.3.9)
+
+#### 0. New in v1.3.9 (2026-12-26)
+- **Sharper Long Threads + `4x Max` (~2400px) Mode**: hides X's left navigation rail and right sidebar during capture to prevent 600px column squeezing at high zoom, fixes absolute zoom & HiDPI math (`applyCaptureZoom`), and removes double PNG encoding in thread stitching.
+- **Hidden Translation Badges**: cleanly removes `"Show translation"`, `"Translated from ..."`, `"Show original"`, localized Russian variants, and the auto-translation gear icon from tweets, threads, and quote cards.
 
 #### 1. Full 2026 X/Twitter Layout Support
 - **Universal Tweet & Action Bar Resolution**: supports both legacy `article[data-testid="tweet"]` and the new 2026 `article`, `.x-engagement-button`, `[data-engagement-action]`, `.x-middot-group`, and `li[data-index]` hierarchy.
