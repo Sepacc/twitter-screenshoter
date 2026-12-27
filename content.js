@@ -82,6 +82,9 @@
       parentVideoOnlyDesc: (fmt) => `Record video from post above in ${fmt}`,
       hideActionsTitle: 'Hide likes & buttons',
       hideActionsDesc: 'Hide reply, retweets, likes, bookmarks row',
+      expandCarouselTitle: (n) => `Expand carousel (${n} photos)`,
+      expandCarouselDesc: 'Show all images in a grid instead of slider',
+      expBadge: 'EXP',
       subtitlesTitle: 'Subtitles on video',
       subtitlesDesc: 'Burn player captions into file',
       quoteCropTitle: 'Quote / Lower post',
@@ -186,6 +189,9 @@
       parentVideoOnlyDesc: (fmt) => `Запись видео из поста выше в ${fmt}`,
       hideActionsTitle: 'Без лайков и кнопок',
       hideActionsDesc: 'Скрыть строку лайков, ретвитов, закладок',
+      expandCarouselTitle: (n) => `Развернуть карусель (${n} фото)`,
+      expandCarouselDesc: 'Показать все картинки сеткой вместо слайдера',
+      expBadge: 'ЭКСП',
       subtitlesTitle: 'Субтитры на видео',
       subtitlesDesc: 'Впечатывать субтитры плеера в файл',
       quoteCropTitle: 'Цитата / нижний пост',
@@ -275,6 +281,7 @@
     engine: 'canvas',     // 'canvas' or 'python'
     quotesOnly: false,    // true to show button only on quote tweets
     hideActionBar: false, // true to hide action bar (likes, retweets, bookmarks, replies)
+    expandCarousel: false, // Experimental: expand X 2026 horizontal media carousels into a multi-image grid
     recordSubtitles: true, // true to record subtitles if enabled in video player
     quoteCrop: '100',     // '100', '75', '50', or 'text'
     videoFormat: 'mp4',   // 'mp4' (H.264 / AAC for Telegram) or 'webm'
@@ -290,7 +297,8 @@
     enableMp4Conversion: true,
     showThreadCount: true,
     showSubtitlesToggle: true,
-    showHideActionsToggle: true
+    showHideActionsToggle: true,
+    multiColumnMenu: false
   };
 
   function applyButtonVisibility() {
@@ -662,6 +670,351 @@
     }
 
     return null;
+  }
+
+  // Helper: Find X 2026 horizontal media carousels (2+ photos/videos) inside a tweet
+  function findCarouselsInTweet(tweetEl) {
+    if (!tweetEl || !tweetEl.querySelectorAll) return [];
+    const results = [];
+    const seenScrollers = new Set();
+
+    const inspectRoot = (root) => {
+      if (!root || root.closest('form, [data-testid="inline-reply-composer"]')) return;
+      const scroller = root.classList.contains('overflow-x-auto')
+        ? root
+        : root.querySelector('.overflow-x-auto');
+      if (!scroller || seenScrollers.has(scroller)) return;
+      const slides = Array.from(scroller.children).filter(
+        ch => ch.nodeType === 1 && ch.querySelector && ch.querySelector('img, video')
+      );
+      if (slides.length >= 2) {
+        seenScrollers.add(scroller);
+        results.push({ root, scroller, slides });
+      }
+    };
+
+    const carouselRoots = tweetEl.querySelectorAll('div[class*="group/carousel"]');
+    for (const r of carouselRoots) inspectRoot(r);
+
+    // Fallback for snap-x media scrollers without group/carousel class
+    const snapScrollers = tweetEl.querySelectorAll('div.overflow-x-auto.snap-x');
+    for (const sc of snapScrollers) {
+      if (!seenScrollers.has(sc)) {
+        inspectRoot(sc.parentElement || sc);
+      }
+    }
+
+    return results;
+  }
+
+  function getCarouselSlideCount(tweetEl) {
+    const carousels = findCarouselsInTweet(tweetEl);
+    let maxSlides = 0;
+    for (const c of carousels) {
+      if (c.slides.length > maxSlides) maxSlides = c.slides.length;
+    }
+    return maxSlides;
+  }
+
+  // Experimental: Temporarily expand horizontal media carousels into a clean multi-image grid for capture
+  async function expandCarouselsInTweet(tweetEl, quoteCard) {
+    if (!config.expandCarousel || !tweetEl) return () => {};
+    const carousels = findCarouselsInTweet(tweetEl);
+    if (carousels.length === 0) return () => {};
+
+    const restores = [];
+    const setImpStyle = (el, prop, val) => {
+      if (!el || !el.style) return;
+      const prevVal = el.style.getPropertyValue(prop);
+      const prevPrio = el.style.getPropertyPriority(prop);
+      el.style.setProperty(prop, val, 'important');
+      restores.push(() => {
+        if (prevVal) {
+          el.style.setProperty(prop, prevVal, prevPrio);
+        } else {
+          el.style.removeProperty(prop);
+        }
+      });
+    };
+
+    // Lift virtualized list item above following absolute-positioned feed rows so expanded grid never overlaps next tweet
+    const virtualRow = tweetEl.closest('li[data-index], [data-testid="cellInnerDiv"]');
+    if (virtualRow) {
+      setImpStyle(virtualRow, 'z-index', '9999');
+      setImpStyle(virtualRow, 'background-color', getTwitterThemeBackground(tweetEl));
+    }
+
+    const imagesToWait = [];
+
+    for (const { root, scroller, slides } of carousels) {
+      // Respect quoteCrop === 'text' (do not expand images inside a text-only cropped quote)
+      if (quoteCard && quoteCard.contains(root) && config.quoteCrop === 'text') {
+        continue;
+      }
+
+      // 1. Unlock fixed aspect-ratio / absolute wrapper ancestors above the carousel so it expands naturally
+      let anc = root.parentElement;
+      for (let depth = 0; depth < 3 && anc && anc !== tweetEl && anc.tagName !== 'ARTICLE'; depth++) {
+        const cs = window.getComputedStyle(anc);
+        if (cs.position === 'absolute') {
+          setImpStyle(anc, 'position', 'relative');
+          setImpStyle(anc, 'inset', 'auto');
+          setImpStyle(anc, 'top', 'auto');
+          setImpStyle(anc, 'right', 'auto');
+          setImpStyle(anc, 'bottom', 'auto');
+          setImpStyle(anc, 'left', 'auto');
+          setImpStyle(anc, 'height', 'auto');
+        }
+        const inlinePb = anc.style.paddingBottom;
+        if ((inlinePb && inlinePb.includes('%')) || cs.height === '0px') {
+          setImpStyle(anc, 'height', 'auto');
+          setImpStyle(anc, 'padding-bottom', '0px');
+        }
+        anc = anc.parentElement;
+      }
+
+      // 2. Neutralize carousel & bleed wrappers
+      setImpStyle(root, 'height', 'auto');
+      setImpStyle(root, 'overflow', 'visible');
+
+      const bleedWrapper = scroller.parentElement;
+      if (bleedWrapper && bleedWrapper !== root) {
+        setImpStyle(bleedWrapper, 'margin-inline', '0px');
+        setImpStyle(bleedWrapper, 'margin-left', '0px');
+        setImpStyle(bleedWrapper, 'margin-right', '0px');
+        setImpStyle(bleedWrapper, 'height', 'auto');
+      }
+
+      // 3. Hide carousel navigation arrows (< and >) outside scroller
+      const navButtons = root.querySelectorAll('button');
+      for (const b of navButtons) {
+        if (!scroller.contains(b)) {
+          setImpStyle(b, 'display', 'none');
+        }
+      }
+
+      // 4. Remove edge-fade attribute & reset scroll position
+      const prevScrollLeft = scroller.scrollLeft;
+      const hadScrollFade = scroller.hasAttribute('data-scroll-fade');
+      const prevScrollFade = scroller.getAttribute('data-scroll-fade');
+      if (hadScrollFade) {
+        scroller.removeAttribute('data-scroll-fade');
+        restores.push(() => scroller.setAttribute('data-scroll-fade', prevScrollFade));
+      }
+      scroller.scrollLeft = 0;
+      restores.push(() => { scroller.scrollLeft = prevScrollLeft; });
+
+      // 5. Trigger eager loading for off-screen lazy images inside all slides
+      for (const slide of slides) {
+        const imgs = slide.querySelectorAll('img');
+        for (const img of imgs) {
+          const prevLoading = img.getAttribute('loading');
+          if (prevLoading === 'lazy') {
+            img.setAttribute('loading', 'eager');
+            restores.push(() => img.setAttribute('loading', prevLoading));
+          }
+          if (!img.complete || img.naturalWidth === 0) {
+            imagesToWait.push(img);
+          }
+        }
+      }
+
+      // 6. Measure natural aspect ratios for smart justified row layout
+      const parseArString = (arStr) => {
+        if (!arStr) return null;
+        const m = arStr.match(/([\d.]+)\s*(?:\/\s*([\d.]+))?/);
+        if (m) {
+          const num = parseFloat(m[1]);
+          const den = m[2] ? parseFloat(m[2]) : 1;
+          if (num > 0 && den > 0) return num / den;
+        }
+        return null;
+      };
+
+      const ratios = slides.map(slide => {
+        const vid = slide.querySelector('video');
+        if (vid && vid.videoWidth > 0 && vid.videoHeight > 0) {
+          return vid.videoWidth / vid.videoHeight;
+        }
+        const img = slide.querySelector('img');
+        if (img) {
+          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+            return img.naturalWidth / img.naturalHeight;
+          }
+          const aw = parseFloat(img.getAttribute('width'));
+          const ah = parseFloat(img.getAttribute('height'));
+          if (aw > 0 && ah > 0) return aw / ah;
+        }
+        const pressCtrl = slide.querySelector('[data-press-control]');
+        const pressAr = parseArString(pressCtrl?.style?.aspectRatio);
+        if (pressAr) return pressAr;
+
+        const slideAr = parseArString(slide.style.aspectRatio);
+        if (slideAr) return slideAr;
+
+        return 1.0;
+      });
+
+      const n = slides.length;
+      const clampedRatios = ratios.map(r => Math.min(2.2, Math.max(0.5, r || 1.0)));
+
+      // Partition slides into clean balanced rows (Justified Row Layout: every image in a row shares the exact same height!)
+      const rows = [];
+      if (n === 2) {
+        if (clampedRatios[0] + clampedRatios[1] > 3.5) {
+          rows.push([0], [1]);
+        } else {
+          rows.push([0, 1]);
+        }
+      } else if (n === 3) {
+        const sum3 = clampedRatios[0] + clampedRatios[1] + clampedRatios[2];
+        if (sum3 <= 3.2) {
+          rows.push([0, 1, 2]);
+        } else {
+          rows.push([0, 1], [2]);
+        }
+      } else if (n === 4) {
+        rows.push([0, 1], [2, 3]);
+      } else if (n === 5) {
+        const sumFirst3 = clampedRatios[0] + clampedRatios[1] + clampedRatios[2];
+        const sumLast3 = clampedRatios[2] + clampedRatios[3] + clampedRatios[4];
+        if (sumFirst3 <= 3.7) {
+          rows.push([0, 1, 2], [3, 4]);
+        } else if (sumLast3 <= 3.7) {
+          rows.push([0, 1], [2, 3, 4]);
+        } else {
+          rows.push([0, 1], [2, 3], [4]);
+        }
+      } else if (n === 6) {
+        rows.push([0, 1, 2], [3, 4, 5]);
+      } else {
+        // 7+ photos: 3 per row, trailing 1 or 2 centered cleanly via justify-content: center
+        for (let i = 0; i < n; i += 3) {
+          rows.push(Array.from({ length: Math.min(3, n - i) }, (_, k) => i + k));
+        }
+      }
+
+      // 6b. Clean up video/GIF player overlays (Play buttons, GIF badges, 00:05 timers, gradients)
+      // and unlock inner aspect-video / data-press-control wrappers so every tile fills its justified cell cleanly
+      for (const slide of slides) {
+        // Unlock inner fixed aspect-ratio wrappers (prevents 3-4px height mismatches & letterbox bars)
+        const innerWrappers = slide.querySelectorAll('[data-press-control], [class*="aspect-video"], [class*="aspect-["]');
+        for (const w of innerWrappers) {
+          setImpStyle(w, 'width', '100%');
+          setImpStyle(w, 'height', '100%');
+          setImpStyle(w, 'aspect-ratio', 'auto');
+        }
+        // Ensure media fills the exact tile box cleanly with zero black letterbox bars
+        const tileMedias = slide.querySelectorAll('video, img, canvas');
+        for (const tm of tileMedias) {
+          setImpStyle(tm, 'width', '100%');
+          setImpStyle(tm, 'height', '100%');
+          setImpStyle(tm, 'object-fit', 'cover');
+        }
+        // Hide Play buttons, GIF pills, duration timers (00:05), scrims, and player controls inside carousel tiles
+        const overlayCandidates = slide.querySelectorAll(
+          'button, [data-testid="videoPlayerControls"], [data-testid="playButton"], [class*="group/controls"], [class*="bg-black-80"], [class*="bg-black/"], [class*="bg-linear-to-b"], .pointer-events-none.absolute, [aria-label*="Play" i], [aria-label*="Воспроизвести" i], [aria-label*="Mute" i], [aria-label*="Unmute" i]'
+        );
+        for (const ov of overlayCandidates) {
+          if (ov === slide) continue;
+          if (ov.tagName === 'IMG' || ov.tagName === 'VIDEO' || ov.tagName === 'CANVAS') continue;
+          if (ov.querySelector && ov.querySelector('img, video, canvas')) continue;
+          setImpStyle(ov, 'display', 'none');
+        }
+      }
+
+      const gapPx = 6;
+      setImpStyle(scroller, 'display', 'flex');
+      setImpStyle(scroller, 'flex-wrap', 'wrap');
+      setImpStyle(scroller, 'justify-content', 'center');
+      setImpStyle(scroller, 'align-items', 'flex-start');
+      setImpStyle(scroller, 'gap', `${gapPx}px`);
+      setImpStyle(scroller, 'overflow', 'visible');
+      setImpStyle(scroller, 'height', 'auto');
+      setImpStyle(scroller, 'padding', '0px');
+      setImpStyle(scroller, 'scroll-snap-type', 'none');
+      setImpStyle(scroller, 'mask-image', 'none');
+      setImpStyle(scroller, '-webkit-mask-image', 'none');
+
+      // 7. Style each slide using justified proportional widths so every image in a row has identical height & zero black voids
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const row = rows[rIdx];
+        const k = row.length;
+        const isTrailingOrphanRow = (rows.length > 1 && rIdx === rows.length - 1 && k < rows[0].length);
+
+        if (k === 1) {
+          const idx = row[0];
+          const slide = slides[idx];
+          const ar = clampedRatios[idx];
+          setImpStyle(slide, 'min-width', '0px');
+          setImpStyle(slide, 'flex-grow', '0');
+          setImpStyle(slide, 'flex-shrink', '0');
+          setImpStyle(slide, 'border-radius', '12px');
+          setImpStyle(slide, 'overflow', 'hidden');
+          setImpStyle(slide, 'aspect-ratio', `${ar.toFixed(4)} / 1`);
+          setImpStyle(slide, 'height', 'auto');
+
+          if (isTrailingOrphanRow && rows[0].length === 3) {
+            // 7, 10, 13 photos: center single trailing photo at exact 1/3 column width
+            setImpStyle(slide, 'width', `calc((100% - ${gapPx * 2 + 1}px) / 3)`);
+          } else if (isTrailingOrphanRow && rows[0].length === 2 && ar < 0.95) {
+            // Portrait orphan under a 2-column row: centered at balanced width
+            setImpStyle(slide, 'width', '55%');
+          } else {
+            setImpStyle(slide, 'width', '100%');
+            setImpStyle(slide, 'max-height', '400px');
+          }
+          continue;
+        }
+
+        const sumR = row.reduce((acc, idx) => acc + clampedRatios[idx], 0);
+        // For 2 trailing photos under a 3-column 7+ grid (e.g. 8, 11 photos), keep them at 2/3 row width centered so scale matches rows above;
+        // for 5-photo albums (3 + 2), let the 2-photo row fill 100% cleanly like a justified gallery!
+        const rowWidthPct = (isTrailingOrphanRow && n >= 7 && rows[0].length === 3 && k === 2) ? 67 : 100;
+        const totalGap = (k - 1) * gapPx + 1;
+
+        for (const idx of row) {
+          const slide = slides[idx];
+          const ar = clampedRatios[idx];
+          const frac = ar / sumR;
+          setImpStyle(slide, 'width', `calc((${rowWidthPct}% - ${totalGap}px) * ${frac.toFixed(6)})`);
+          setImpStyle(slide, 'min-width', '0px');
+          setImpStyle(slide, 'flex-grow', '0');
+          setImpStyle(slide, 'flex-shrink', '0');
+          setImpStyle(slide, 'border-radius', '12px');
+          setImpStyle(slide, 'overflow', 'hidden');
+          setImpStyle(slide, 'aspect-ratio', `${ar.toFixed(4)} / 1`);
+          setImpStyle(slide, 'height', 'auto');
+        }
+      }
+    }
+
+    // Wait briefly for lazy-loaded carousel images to finish decoding so no blank tiles are captured
+    if (imagesToWait.length > 0) {
+      await Promise.race([
+        Promise.all(imagesToWait.map(img => new Promise(resolve => {
+          if (img.complete && img.naturalWidth > 0) {
+            img.decode ? img.decode().then(resolve, resolve) : resolve();
+            return;
+          }
+          const done = () => {
+            if (img.decode) img.decode().then(resolve, resolve);
+            else resolve();
+          };
+          img.addEventListener('load', done, { once: true });
+          img.addEventListener('error', resolve, { once: true });
+        }))),
+        sleep(2200)
+      ]);
+    }
+
+    void tweetEl.offsetHeight;
+
+    return () => {
+      for (let i = restores.length - 1; i >= 0; i--) {
+        try { restores[i](); } catch (e) {}
+      }
+    };
   }
 
   // Apply height crop to lower quoted post / reply card ('100', '75', '50', or 'text')
@@ -1296,6 +1649,8 @@
     menu.className = 'tw-screenshot-menu';
     menu.setAttribute('role', 'menu');
 
+    const carouselSlideCount = getCarouselSlideCount(currentTweet);
+
     let videoItemHtml = '';
     if (config.showVideoRecord !== false) {
       if (hasOwnVideo) {
@@ -1359,8 +1714,7 @@
       }
     }
 
-    menu.innerHTML = `
-      <div class="tw-screenshot-menu-header">${t('menuHeader')}</div>
+    const actionsColHtml = `
       <button type="button" class="tw-screenshot-menu-item" id="tw-opt-single">
         <div class="tw-menu-item-icon">
           ${CAMERA_ICON_SVG}
@@ -1401,8 +1755,21 @@
       ` : ''}
 
       ${videoItemHtml}
+    `;
 
-      ${(config.showHideActionsToggle !== false || (hasVideo && config.showSubtitlesToggle !== false)) ? '<div class="tw-menu-divider"></div>' : ''}
+    const hasToggles = (config.showHideActionsToggle !== false || (hasVideo && config.showSubtitlesToggle !== false) || carouselSlideCount >= 2);
+    const togglesHtml = `
+      ${carouselSlideCount >= 2 ? `
+      <div class="tw-menu-toggle-wrap">
+        <label class="tw-menu-checkbox-label">
+          <input type="checkbox" id="tw-chk-expand-carousel" ${config.expandCarousel ? 'checked' : ''} />
+          <span class="tw-menu-checkbox-text">
+            <span class="tw-chk-title">${t('expandCarouselTitle', carouselSlideCount)} <span class="tw-exp-badge">${t('expBadge')}</span></span>
+            <span class="tw-chk-desc">${t('expandCarouselDesc')}</span>
+          </span>
+        </label>
+      </div>
+      ` : ''}
 
       ${config.showHideActionsToggle !== false ? `
       <div class="tw-menu-toggle-wrap">
@@ -1427,9 +1794,9 @@
         </label>
       </div>
       ` : ''}
+    `;
 
-      ${isQuote ? `
-      <div class="tw-menu-divider"></div>
+    const quoteCropHtml = isQuote ? `
       <div class="tw-menu-crop-wrap">
         <div class="tw-crop-header">
           <span class="tw-crop-title">${t('quoteCropTitle')}</span>
@@ -1451,8 +1818,34 @@
           </div>
         </div>
       </div>
-      ` : ''}
-    `;
+    ` : '';
+
+    const hasOptionsCol = hasToggles || isQuote;
+    const useMultiCol = !!config.multiColumnMenu && hasOptionsCol;
+
+    if (useMultiCol) {
+      menu.classList.add('tw-menu-multicol');
+      menu.innerHTML = `
+        <div class="tw-screenshot-menu-header">${t('menuHeader')}</div>
+        <div class="tw-menu-columns">
+          <div class="tw-menu-col tw-menu-col-actions">${actionsColHtml}</div>
+          <div class="tw-menu-col tw-menu-col-options">
+            ${togglesHtml}
+            ${(hasToggles && isQuote) ? '<div class="tw-menu-divider"></div>' : ''}
+            ${quoteCropHtml}
+          </div>
+        </div>
+      `;
+    } else {
+      menu.innerHTML = `
+        <div class="tw-screenshot-menu-header">${t('menuHeader')}</div>
+        ${actionsColHtml}
+        ${hasToggles ? '<div class="tw-menu-divider"></div>' : ''}
+        ${togglesHtml}
+        ${isQuote ? '<div class="tw-menu-divider"></div>' : ''}
+        ${quoteCropHtml}
+      `;
+    }
 
     // Click on Single Tweet option
     menu.querySelector('#tw-opt-single').onclick = (e) => {
@@ -1602,6 +1995,18 @@
       };
     }
 
+    // Toggle experimental carousel expansion
+    const chkCarousel = menu.querySelector('#tw-chk-expand-carousel');
+    if (chkCarousel) {
+      chkCarousel.onchange = (e) => {
+        e.stopPropagation();
+        config.expandCarousel = chkCarousel.checked;
+        chrome.storage.local.set({
+          twScreenshotSettings: { ...config, expandCarousel: chkCarousel.checked }
+        });
+      };
+    }
+
     // Toggle subtitles
     if (hasVideo) {
       const chkSub = menu.querySelector('#tw-chk-subtitles');
@@ -1667,24 +2072,21 @@
     document.body.appendChild(menu);
 
     const btnRect = btn.getBoundingClientRect();
-    const menuWidth = 270;
-    let menuHeight = 130;
-    if (hasVideo && config.showVideoRecord !== false) menuHeight += 60;
-    if (isQuote) menuHeight += 75;
-    if (count >= 3 && config.showThreadCount !== false) menuHeight += 75;
-    if (config.showHideActionsToggle !== false) menuHeight += 38;
-    if (hasVideo && config.showSubtitlesToggle !== false) menuHeight += 38;
+    const menuWidth = menu.offsetWidth || (useMultiCol ? 540 : 280);
+    const menuHeight = menu.offsetHeight || 220;
 
-    let left = btnRect.left - 10;
+    let left = useMultiCol ? (btnRect.left - Math.round(menuWidth / 2) + Math.round(btnRect.width / 2)) : (btnRect.left - 10);
     if (left + menuWidth > window.innerWidth - 16) {
       left = window.innerWidth - menuWidth - 16;
     }
     if (left < 16) left = 16;
 
     let top = btnRect.bottom + 6;
-    if (window.innerHeight - btnRect.bottom < menuHeight + 20 && btnRect.top > menuHeight + 20) {
+    if (window.innerHeight - btnRect.bottom < menuHeight + 16 && btnRect.top > menuHeight + 16) {
       top = btnRect.top - menuHeight - 6;
       menu.classList.add('tw-menu-upward');
+    } else if (top + menuHeight > window.innerHeight - 12) {
+      top = Math.max(12, window.innerHeight - menuHeight - 12);
     }
 
     menu.style.left = `${Math.round(left)}px`;
@@ -2629,6 +3031,12 @@
 
       const quoteCard = findQuoteCard(tweetEl);
 
+      // Experimental: Expand X 2026 horizontal media carousels into a clean multi-image grid
+      if (config.expandCarousel) {
+        const restoreCarousels = await expandCarouselsInTweet(tweetEl, quoteCard);
+        localRestores.push(restoreCarousels);
+      }
+
       // If quote crop is active and post is a quote/has a quote card, apply crop
       if (isQuote && config.quoteCrop && config.quoteCrop !== '100') {
         const restoreCrop = applyQuoteCrop(tweetEl, config.quoteCrop);
@@ -2929,13 +3337,19 @@
           }
         }
 
-        // For focal posts where the date & views row uses plain text spans instead of <time>:
+        // For focal posts where the date & views row uses plain text spans or links instead of <time>:
         const dateCandidates = Array.from(tweetEl.querySelectorAll('span, div, a')).filter(el => {
+          if (el.__tw_local_hidden || el.__tw_hidden || el.offsetParent === null) return false;
           if (quoteCard && quoteCard.contains(el)) return false;
-          if (el.children.length > 0) return false;
-          if (el.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex')) return false;
-          const txt = (el.textContent || '').trim();
-          return (/\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?/i.test(txt) && /views|просмотр|\d{4}/i.test(txt));
+          if (el.children.length > 2) return false;
+          if (el.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex, [data-testid="tweetText"], .whitespace-pre-wrap, [data-testid="User-Name"], .x-middot-group')) return false;
+          if (isActionBarElement(el)) return false;
+          const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!txt || txt.length > 80) return false;
+          const hasTimeAndDate = /\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?/i.test(txt) && /views|просмотр|\d{4}|am|pm/i.test(txt);
+          const isViewsSpan = /^(?:[\d.,]+\s*[kmbтысмлн]*\s+)?(?:views|просмотр)/i.test(txt);
+          const isFocalTimeLink = el.tagName === 'A' && /\/status\/\d+/.test(el.getAttribute('href') || '') && /\d{1,2}:\d{2}/.test(txt);
+          return hasTimeAndDate || isViewsSpan || isFocalTimeLink;
         });
         for (const dc of dateCandidates) {
           const dcr = dc.getBoundingClientRect();
@@ -3000,6 +3414,16 @@
 
       const totalWidth = Math.max(100, Math.round(Math.min(captureWidth, Math.max(100, (document.documentElement.clientWidth || window.innerWidth) - captureLeft))));
       const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+
+      // Guarantee document is tall enough to scroll all the way to the very bottom (e.g. date row below an expanded 5+ photo carousel)
+      const requiredDocHeight = Math.ceil(tweetDocTop + totalHeight + viewportHeight + 240);
+      if (document.body.scrollHeight < requiredDocHeight) {
+        const prevLocalMinH = document.body.style.minHeight;
+        document.body.style.minHeight = `${requiredDocHeight}px`;
+        localRestores.push(() => {
+          document.body.style.minHeight = prevLocalMinH;
+        });
+      }
 
       const slices = [];
 
@@ -3074,8 +3498,13 @@
             destY: tweetYInViewport
           });
 
-          capturedUpTo = tweetYInViewport + visibleH;
-          if (capturedUpTo >= totalHeight - 2) break;
+          const nextEnd = tweetYInViewport + visibleH;
+          if (nextEnd >= totalHeight - 2) {
+            capturedUpTo = nextEnd;
+            break;
+          }
+          // Overlap consecutive slices by 2 CSS px to prevent subpixel 1px seams; stitchSlicesOnCanvas trims exact overlap
+          capturedUpTo = Math.max(capturedUpTo + 10, Math.floor(nextEnd) - 2);
         }
       }
 
@@ -3183,12 +3612,15 @@
         sh = Math.min(canvasHeight, curImgH);
       }
 
-      let dy = Math.max(nextCanvasY, Math.round(slice.destY * scaleY));
-      let dh = Math.min(sh, canvasHeight - dy);
-      if (dh <= 0 && canvasHeight > nextCanvasY) {
-        dh = Math.min(sh, canvasHeight - nextCanvasY);
+      const rawDy = Math.round(slice.destY * scaleY);
+      let dy = rawDy;
+      if (dy < nextCanvasY) {
+        const overlapPx = nextCanvasY - dy;
+        sy = Math.min(curImgH, sy + overlapPx);
+        sh = Math.max(0, sh - overlapPx);
         dy = nextCanvasY;
       }
+      let dh = Math.min(sh, canvasHeight - dy);
 
       if (sw > 0 && dh > 0 && dw > 0) {
         ctx.drawImage(img, sx, sy, dw, dh, 0, dy, dw, dh);

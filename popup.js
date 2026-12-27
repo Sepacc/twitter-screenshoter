@@ -28,6 +28,9 @@ const TRANSLATIONS = {
     contentLabel: 'Screenshot Content',
     hideActionBarText: 'Hide likes and action bar',
     hideActionBarHint: 'Clean screenshot without reply buttons, likes, retweets, and bookmarks counters.',
+    expandCarouselText: 'Expand photo carousel',
+    expandCarouselHint: 'Experimental: expands all images from X horizontal media carousels (2, 3, 4+ photos) into a clean grid without cropping or arrows.',
+    expBadge: 'EXP',
     videoLabel: 'Video Recording',
     videoFormatText: 'Video Format',
     optMp4: 'MP4 (H.264 / AAC for Telegram)',
@@ -68,7 +71,9 @@ const TRANSLATIONS = {
     enableMp4ConversionText: 'Convert video to MP4 (H.264)',
     showThreadCountText: 'Thread post count selector',
     showSubtitlesToggleText: 'Subtitles checkbox in tweet menu',
-    showHideActionsToggleText: 'Hide actions checkbox in tweet menu'
+    showHideActionsToggleText: 'Hide actions checkbox in tweet menu',
+    multiColumnMenuText: 'Two-column tweet menu (compact)',
+    multiColumnMenuHint: 'Splits the post dropdown into 2 columns (actions on the left, options on the right) to keep it compact on smaller screens.'
   },
   ru: {
     subtitle: 'Скриншоты постов, ветки и запись видео/GIF',
@@ -97,6 +102,9 @@ const TRANSLATIONS = {
     contentLabel: 'Содержимое скриншота',
     hideActionBarText: 'Скрывать лайки и панель кнопок',
     hideActionBarHint: 'Чистый скриншот без кнопок ответа, счетчиков лайков, ретвитов и закладок.',
+    expandCarouselText: 'Разворачивать карусель фото',
+    expandCarouselHint: 'Экспериментально: собирает все фото из горизонтальной карусели X (2, 3, 4+ картинок) в единую сетку на скриншоте без обрезки и стрелок.',
+    expBadge: 'ЭКСП',
     videoLabel: 'Запись видео',
     videoFormatText: 'Формат видео',
     optMp4: 'MP4 (H.264 / AAC для Telegram)',
@@ -137,7 +145,9 @@ const TRANSLATIONS = {
     enableMp4ConversionText: 'Конвертация видео в MP4 (H.264)',
     showThreadCountText: 'Выбор количества постов в треде',
     showSubtitlesToggleText: 'Галочка субтитров в меню твита',
-    showHideActionsToggleText: 'Галочка скрытия кнопок в меню твита'
+    showHideActionsToggleText: 'Галочка скрытия кнопок в меню твита',
+    multiColumnMenuText: 'Меню твита в два столбца',
+    multiColumnMenuHint: 'Делит выпадающее меню у поста на 2 колонки (действия слева, настройки справа), чтобы оно оставалось компактным на небольших экранах.'
   }
 };
 
@@ -146,6 +156,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const engineRadios = document.querySelectorAll('input[name="engine"]');
   const quotesOnlyCheckbox = document.getElementById('quotesOnly');
   const hideActionBarCheckbox = document.getElementById('hideActionBar');
+  const expandCarouselCheckbox = document.getElementById('expandCarousel');
   const recordSubtitlesCheckbox = document.getElementById('recordSubtitles');
   const videoFormatSelect = document.getElementById('videoFormat');
   const quoteCropSelect = document.getElementById('quoteCrop');
@@ -167,6 +178,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const showThreadCountCheckbox = document.getElementById('showThreadCount');
   const showSubtitlesToggleCheckbox = document.getElementById('showSubtitlesToggle');
   const showHideActionsToggleCheckbox = document.getElementById('showHideActionsToggle');
+  const multiColumnMenuCheckbox = document.getElementById('multiColumnMenu');
 
   const btnQuickSingle = document.getElementById('btn-quick-single');
   const btnQuickThread = document.getElementById('btn-quick-thread');
@@ -180,6 +192,7 @@ document.addEventListener('DOMContentLoaded', () => {
     engine: 'canvas',
     quotesOnly: false,
     hideActionBar: false,
+    expandCarousel: false,
     recordSubtitles: true,
     quoteCrop: '100',
     videoFormat: 'mp4',
@@ -195,7 +208,8 @@ document.addEventListener('DOMContentLoaded', () => {
     enableMp4Conversion: true,
     showThreadCount: true,
     showSubtitlesToggle: true,
-    showHideActionsToggle: true
+    showHideActionsToggle: true,
+    multiColumnMenu: false
   };
 
   function applyLanguage(lang) {
@@ -242,6 +256,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (hideActionBarCheckbox) {
       hideActionBarCheckbox.checked = !!currentSettings.hideActionBar;
     }
+    if (expandCarouselCheckbox) {
+      expandCarouselCheckbox.checked = !!currentSettings.expandCarousel;
+    }
     if (recordSubtitlesCheckbox) {
       recordSubtitlesCheckbox.checked = currentSettings.recordSubtitles !== false;
     }
@@ -280,6 +297,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (showHideActionsToggleCheckbox) {
       showHideActionsToggleCheckbox.checked = currentSettings.showHideActionsToggle !== false;
+    }
+    if (multiColumnMenuCheckbox) {
+      multiColumnMenuCheckbox.checked = !!currentSettings.multiColumnMenu;
     }
 
     updatePythonBoxVisibility();
@@ -324,6 +344,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (hideActionBarCheckbox) {
       currentSettings.hideActionBar = hideActionBarCheckbox.checked;
     }
+    if (expandCarouselCheckbox) {
+      currentSettings.expandCarousel = expandCarouselCheckbox.checked;
+    }
     if (recordSubtitlesCheckbox) {
       currentSettings.recordSubtitles = recordSubtitlesCheckbox.checked;
     }
@@ -362,6 +385,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (showHideActionsToggleCheckbox) {
       currentSettings.showHideActionsToggle = showHideActionsToggleCheckbox.checked;
+    }
+    if (multiColumnMenuCheckbox) {
+      currentSettings.multiColumnMenu = multiColumnMenuCheckbox.checked;
     }
 
     chrome.storage.local.set({ twScreenshotSettings: currentSettings }, () => {
@@ -407,6 +433,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (hideActionBarCheckbox) {
     hideActionBarCheckbox.addEventListener('change', saveSettings);
   }
+  if (expandCarouselCheckbox) {
+    expandCarouselCheckbox.addEventListener('change', saveSettings);
+  }
   if (recordSubtitlesCheckbox) {
     recordSubtitlesCheckbox.addEventListener('change', saveSettings);
   }
@@ -433,6 +462,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (showThreadCountCheckbox) showThreadCountCheckbox.addEventListener('change', saveSettings);
   if (showSubtitlesToggleCheckbox) showSubtitlesToggleCheckbox.addEventListener('change', saveSettings);
   if (showHideActionsToggleCheckbox) showHideActionsToggleCheckbox.addEventListener('change', saveSettings);
+  if (multiColumnMenuCheckbox) multiColumnMenuCheckbox.addEventListener('change', saveSettings);
 
   function sendQuickAction(mode) {
     saveSettings();

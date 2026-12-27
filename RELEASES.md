@@ -7,6 +7,19 @@
 <a name="english"></a>
 ## English
 
+### Version 1.4.0 (2026-12-26)
+
+#### Experimental Photo Carousel Expansion & Seamless Tall-Post Slicing
+* **Experimental Toggle — Expand Photo Carousels (`expandCarousel`)**:
+  * Added an experimental toggle (`EXP` badge) in both the extension popup settings (`popup.html`) and inline inside the tweet dropdown menu whenever a post contains an X 2026 horizontal media carousel (`2+` photos/videos).
+  * When enabled, `expandCarouselsInTweet()` temporarily transforms X's horizontal swipe carousel (`group/carousel`) into a clean multi-image CSS Grid collage for the screenshot (smart layouts for 2, 3, 4, 5–6, and 7+ photos preserving natural aspect ratios and reading order), hides `<`/`>` carousel arrows and edge-fade vignettes, eager-loads off-screen lazy images before capture, lifts virtualized feed rows (`li[data-index]`) to prevent overlap with following tweets, and restores the carousel DOM completely after capture.
+* **Two-Column Compact Tweet Menu (`multiColumnMenu`)**:
+  * Added a setting in popup (`Tweet Menu & Threads` → `Two-column tweet menu (compact)`) that splits the post dropdown into 2 side-by-side columns (actions & thread slider on the left; toggles & quote crop slider on the right), cutting vertical height in half for `1366×768` and compact screens, with automatic viewport clamping.
+* **Fixed 1px Subpixel Seams & Overlap Shifts on Tall Multi-Slice Captures**:
+  * Overlapping consecutive viewport slices by 2 CSS px in `captureSingleTweetCanvas()` and trimming exact overlap from `sy` in `stitchSlicesOnCanvas()` eliminates both 1px black subpixel seams and duplicated bands when a tall post or expanded carousel hits the bottom of the scroll range.
+
+---
+
 ### Version 1.3.9 (2026-12-26)
 
 #### Higher-Resolution Threads, Full-Width Zoom & Hide Translation Badges
@@ -338,6 +351,19 @@
 
 <a name="русский"></a>
 ## Русский
+
+### Версия 1.4.0 (26.12.2026)
+
+#### Экспериментальное разворачивание каруселей фото и бесшовная склейка длинных постов
+* **Экспериментальный тоггл — «Разворачивать карусель фото» (`expandCarousel`)**:
+  * Добавлен переключатель с бейджем `ЭКСП` в настройках попапа ([popup.html](popup.html)) и прямо в выпадающем меню твита, когда у поста есть горизонтальная карусель X 2026 (`2+` фото/видео).
+  * При включении `expandCarouselsInTweet()` на время съёмки перестраивает горизонтальный слайдер (`group/carousel`) в аккуратную сетку (умная раскладка для 2, 3, 4, 5–6 и 7+ картинок с сохранением пропорций и порядка), скрывает стрелки `<`/`>` и затемнение по краям, принудительно подгружает отложенные `loading="lazy"` слайды, поднимает виртуальную строку ленты (`li[data-index]`) поверх следующего поста и полностью восстанавливает исходную карусель после скриншота.
+* **Компактное двухколоночное меню твита (`multiColumnMenu`)**:
+  * В настройках (`Меню твита и ветки` → `Меню твита в два столбца`) добавлена галочка, разбивающая выпадающее меню у поста на 2 колонки (действия и ползунок ветки слева; переключатели и обрезка цитаты справа) — высота меню уменьшается примерно вдвое и удобно помещается на экранах `1366×768`.
+* **Устранены 1px стыки и дублирование полос на высоких многокадровых скриншотах**:
+  * Перекрытие соседних вертикальных слайсов на 2 CSS px в `captureSingleTweetCanvas()` с точным подрезанием `sy` в `stitchSlicesOnCanvas()` полностью убирает 1px чёрные полосы-стыки и сдвиги при склейке длинных постов и развёрнутых каруселей.
+
+---
 
 ### Версия 1.3.9 (26.12.2026)
 

@@ -132,6 +132,50 @@ body.tw-hide-tweet-buttons .tw-screenshot-btn {
   transform-origin: bottom left;
 }
 
+/* Multi-column compact dropdown menu */
+.tw-screenshot-menu.tw-menu-multicol {
+  min-width: 530px;
+  max-width: min(580px, calc(100vw - 24px));
+  padding: 8px 10px 10px 10px;
+}
+
+.tw-menu-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.tw-menu-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tw-menu-col-options {
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  padding-left: 10px;
+}
+
+.tw-menu-multicol .tw-screenshot-menu-item {
+  padding: 8px 10px;
+  gap: 10px;
+}
+
+.tw-menu-multicol .tw-menu-thread-wrap {
+  margin: 2px 4px 4px 4px;
+  padding: 6px 10px 8px 10px;
+}
+
+.tw-menu-multicol .tw-menu-toggle-wrap {
+  padding: 5px 8px;
+}
+
+.tw-menu-multicol .tw-menu-crop-wrap {
+  padding: 6px 8px 6px 8px;
+}
+
 @keyframes tw-menu-pop {
   from {
     opacity: 0;
@@ -269,6 +313,22 @@ body.tw-hide-tweet-buttons .tw-screenshot-btn {
   font-size: 13px;
   font-weight: 500;
   color: #e7e9ea;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tw-exp-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: #ffad1f;
+  background: rgba(255, 173, 31, 0.16);
+  border: 1px solid rgba(255, 173, 31, 0.35);
+  padding: 1px 5px;
+  border-radius: 9999px;
+  line-height: 1.3;
 }
 
 .tw-chk-desc {
@@ -290,6 +350,9 @@ body.tw-hide-tweet-buttons .tw-screenshot-btn {
   }
   .tw-menu-divider {
     background: rgba(0, 0, 0, 0.08);
+  }
+  .tw-menu-col-options {
+    border-left-color: rgba(0, 0, 0, 0.08);
   }
   .tw-menu-toggle-wrap:hover {
     background-color: rgba(15, 20, 25, 0.05);

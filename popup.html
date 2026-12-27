@@ -157,6 +157,21 @@
         Чистый скриншот без кнопок ответа, счетчиков лайков, ретвитов и закладок.
       </div>
 
+      <!-- Experimental: Expand Carousel -->
+      <div class="toggle-row" style="margin-top: 4px;">
+        <span class="toggle-text">
+          <span data-i18n="expandCarouselText">Разворачивать карусель фото</span>
+          <span class="exp-badge" data-i18n="expBadge">ЭКСП</span>
+        </span>
+        <label class="switch">
+          <input type="checkbox" id="expandCarousel" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="hint-text" data-i18n="expandCarouselHint">
+        Экспериментально: собирает все фото из горизонтальной карусели X (2, 3, 4+ картинок) в единую сетку на скриншоте без обрезки и стрелок.
+      </div>
+
       <!-- Quote Crop -->
       <div class="toggle-row">
         <span class="toggle-text" data-i18n="quoteCropDefault">Высота цитаты по умолчанию</span>
@@ -276,6 +291,18 @@
           <span class="slider"></span>
         </label>
       </div>
+
+      <!-- Multi-column compact tweet menu -->
+      <div class="toggle-row">
+        <span class="toggle-text" data-i18n="multiColumnMenuText">Меню твита в два столбца</span>
+        <label class="switch">
+          <input type="checkbox" id="multiColumnMenu" />
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="hint-text" data-i18n="multiColumnMenuHint">
+        Делит выпадающее меню у поста на 2 колонки (действия слева, настройки справа), чтобы оно оставалось компактным на небольших экранах.
+      </div>
     </section>
 
     <!-- Folder & File Saving -->
@@ -301,7 +328,7 @@
     <!-- Footer -->
     <footer class="footer">
       <span id="save-indicator" class="save-indicator" data-i18n="savedNotice">Настройки сохранены</span>
-      <span class="version">v1.3.9</span>
+      <span class="version">v1.4.0</span>
     </footer>
   </div>
 
