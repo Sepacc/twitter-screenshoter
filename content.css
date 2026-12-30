@@ -436,9 +436,14 @@ body.tw-screenshot-capturing [data-testid="caret"],
 body.tw-screenshot-capturing [data-testid="tweetTranslation"],
 body.tw-screenshot-capturing button[aria-label="About automatic translation"],
 body.tw-screenshot-capturing button[aria-label*="automatic translation" i],
+body.tw-screenshot-capturing button[aria-label*="rate this translation" i],
+body.tw-screenshot-capturing button[aria-label*="good translation" i],
+body.tw-screenshot-capturing button[aria-label*="bad translation" i],
 body.tw-screenshot-capturing button[aria-label*="автоматическ" i][aria-label*="перевод" i],
 body.tw-screenshot-capturing div:has(> button[aria-label="About automatic translation"]),
 body.tw-screenshot-capturing div:has(> button[aria-label*="automatic translation" i]),
+body.tw-screenshot-capturing div:has(> button[aria-label*="good translation" i]),
+body.tw-screenshot-capturing div:has(> button[aria-label*="bad translation" i]),
 body.tw-screenshot-capturing div:has(> button[aria-label*="автоматическ" i][aria-label*="перевод" i]) {
   display: none !important;
 }

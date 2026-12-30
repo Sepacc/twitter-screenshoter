@@ -7,6 +7,23 @@
 <a name="english"></a>
 ## English
 
+### Version 1.4.1 (2026-12-28)
+
+#### Smarter 2-Column Menu Threshold & Exact Thread Stop Boundary
+* **Fixed Quote-Crop 50%/75% Leaking Replies Below & Excluded Quote-Card Carousels**:
+  * Fixed the media safety-bound loop in `captureSingleTweetCanvas()` to skip elements inside `quoteCard`, preventing unclipped overflow inside `overflow: hidden` cropped quote cards (`50%` / `75%` / `Text`) from pushing `bottomY` down into replies below the post.
+  * Updated `findCarouselsInTweet()` to ignore carousels nested inside quoted tweets (`quoteCard`), so `"Expand carousel"` only appears and expands for the post's own carousel without fighting quote cropping.
+* **Hidden `"Rate this translation"` Row & Fixed False Video Detection on Photo Posts**:
+  * Extended `hideTranslationBadges()` and `content.css` to also hide `"Rate this translation: 👍 👎"` (and localized Russian `"Оценить перевод"`) rows during capture.
+  * Removed `[data-slot="xds-context-menu-trigger"]` from `checkTweetHasVideo()` (X 2026 wraps regular photos in that attribute too), so photo-only posts no longer falsely show `"Subtitles on video"` or `"Record video / GIF"` in the tweet menu.
+* **Prevented Empty Second Column in Two-Column Menu**:
+  * Even when `Two-column tweet menu` is enabled, the dropdown now stays in a clean single column if the right options column only has 1 checkbox (e.g. only `Hide likes & buttons`), switching to 2 columns only when there are 2+ toggles or a quote crop slider (`rightColWeight >= 2`).
+* **Fixed Extra Trailing Self-Reply Captured Below Focal Post**:
+  * Removed the blind same-author continuation lookahead in `captureThread()` so capturing a thread stops cleanly right at `max(focalTweet, clickedTweet)` without pulling in unrelated replies or later self-replies below the opened post.
+  * Fixed `countThreadTweets()` to check `focalIdx >= 0` (instead of `> 0`) and case-insensitive reply composer selectors so the displayed thread post count matches the actual ancestor chain up to the focal post.
+
+---
+
 ### Version 1.4.0 (2026-12-26)
 
 #### Experimental Photo Carousel Expansion & Seamless Tall-Post Slicing
@@ -351,6 +368,23 @@
 
 <a name="русский"></a>
 ## Русский
+
+### Версия 1.4.1 (28.12.2026)
+
+#### Умное переключение 2 столбцов в меню и точная граница треда
+* **Исправлена утечка комментария при обрезке цитаты (50%/75%) и исключены карусели внутри цитат**:
+  * В `captureSingleTweetCanvas()` цикл проверки медиа-границ теперь пропускает элементы внутри `quoteCard`, поэтому скрытый переполненный контент обрезанной цитаты (`overflow: hidden`) больше не растягивает `bottomY` вниз на комментарии под постом.
+  * `findCarouselsInTweet()` теперь игнорирует карусели внутри цитируемого поста (`quoteCard`), чтобы опция «Развернуть карусель» не появлялась и не конфликтовала с обрезкой цитаты.
+* **Скрытие «Rate this translation» и фикс ложных субтитров на постах с картинками**:
+  * В `hideTranslationBadges()` и `content.css` добавлено скрытие строки `"Rate this translation: 👍 👎"` (и `"Оценить перевод"`) на время съёмки.
+  * Из `checkTweetHasVideo()` убран селектор `[data-slot="xds-context-menu-trigger"]` (в X 2026 им оборачиваются и обычные картинки), поэтому на постах только с фото больше не показываются «Субтитры на видео» и «Запись видео / GIF».
+* **Убран пустой второй столбец в компактном меню**:
+  * При включённой настройке «Меню твита в два столбца» меню теперь остаётся в один столбец, если справа всего 1 галочка (например, только «Без лайков и кнопок»), и делится на 2 столбца только когда справа минимум 2 опции или ползунок обрезки цитаты (`rightColWeight >= 2`).
+* **Исправлен захват лишнего последнего ответа ниже открытого поста**:
+  * В `captureThread()` убрана автоматическая доборка следующих постов того же автора ниже открытого (focal) твита — ветка теперь останавливается ровно на открытом/выбранном посте и не цепляет лишние ответы снизу.
+  * Исправлен подсчёт постов в `countThreadTweets()` (`focalIdx >= 0` и регистронезависимый поиск поля ответа), чтобы счётчик «Вся ветка (N)» точно совпадал с цепочкой до открытого поста.
+
+---
 
 ### Версия 1.4.0 (26.12.2026)
 

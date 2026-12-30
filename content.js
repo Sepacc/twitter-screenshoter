@@ -672,18 +672,21 @@
     return null;
   }
 
-  // Helper: Find X 2026 horizontal media carousels (2+ photos/videos) inside a tweet
+  // Helper: Find X 2026 horizontal media carousels (2+ photos/videos) belonging to this tweet (excluding nested quote cards)
   function findCarouselsInTweet(tweetEl) {
     if (!tweetEl || !tweetEl.querySelectorAll) return [];
     const results = [];
     const seenScrollers = new Set();
+    const quoteCard = findQuoteCard(tweetEl);
 
     const inspectRoot = (root) => {
       if (!root || root.closest('form, [data-testid="inline-reply-composer"]')) return;
+      if (quoteCard && quoteCard.contains(root)) return;
       const scroller = root.classList.contains('overflow-x-auto')
         ? root
         : root.querySelector('.overflow-x-auto');
       if (!scroller || seenScrollers.has(scroller)) return;
+      if (quoteCard && quoteCard.contains(scroller)) return;
       const slides = Array.from(scroller.children).filter(
         ch => ch.nodeType === 1 && ch.querySelector && ch.querySelector('img, video')
       );
@@ -1315,23 +1318,25 @@
     return isMainOpenedPost(tweetEl);
   }
 
-  // Count how many tweets are in the conversation thread on the page
+  // Count how many tweets are in the conversation thread up to the focal post on the page
   function countThreadTweets() {
-    const composer = document.querySelector('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], [placeholder*="reply"], [placeholder*="ответ"]');
     const allTweets = getAllTweetElements();
     if (allTweets.length === 0) return 1;
 
-    if (composer) {
-      const threadTweets = allTweets.filter(t => !(t.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_PRECEDING));
-      if (threadTweets.length > 1) return threadTweets.length;
-    }
-
     const match = window.location.pathname.match(/\/status\/(\d+)/);
     const pageStatusId = match ? match[1] : null;
-    const focalIdx = allTweets.findIndex(t => isTargetFocalTweet(t, pageStatusId));
-    if (focalIdx > 0) return focalIdx + 1;
+    if (pageStatusId) {
+      const focalIdx = allTweets.findIndex(t => isTargetFocalTweet(t, pageStatusId));
+      if (focalIdx >= 0) return focalIdx + 1;
+    }
 
-    return Math.max(1, allTweets.length);
+    const composer = document.querySelector('[data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], [placeholder*="reply" i], [placeholder*="ответ" i], [aria-label*="reply" i], [aria-label*="ответ" i]');
+    if (composer) {
+      const threadTweets = allTweets.filter(t => !(t.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_PRECEDING));
+      if (threadTweets.length >= 1) return threadTweets.length;
+    }
+
+    return 1;
   }
 
   // Automatically expand all "Show more" ("Показать еще") links
@@ -1603,7 +1608,7 @@
     if (tweetEl.querySelector('[data-testid="videoPlayer"], [data-testid="videoComponent"], [data-testid="playButton"], button[aria-label*="Play"], button[aria-label*="Воспроизвести"], div[aria-label*="Play"], div[aria-label*="Воспроизвести"], svg[data-icon="icon-player-play"], [data-icon*="player-play"], button[data-slot="xds-button"][aria-label*="Play"]')) {
       return true;
     }
-    const mediaContainer = tweetEl.querySelector('div[aria-label*="Embedded video"], div[aria-label*="Вложенное видео"], [data-slot="xds-context-menu-trigger"], [data-press-control]');
+    const mediaContainer = tweetEl.querySelector('div[aria-label*="Embedded video"], div[aria-label*="Вложенное видео"], [data-press-control]');
     if (mediaContainer) return true;
     if (!fast && findTweetVideo(tweetEl)) return true;
     return false;
@@ -1820,8 +1825,13 @@
       </div>
     ` : '';
 
-    const hasOptionsCol = hasToggles || isQuote;
-    const useMultiCol = !!config.multiColumnMenu && hasOptionsCol;
+    // Only switch to 2-column layout when the right column has enough content (2+ toggles or quote crop slider)
+    const rightColWeight =
+      (carouselSlideCount >= 2 ? 1 : 0) +
+      (config.showHideActionsToggle !== false ? 1 : 0) +
+      (hasVideo && config.showSubtitlesToggle !== false ? 1 : 0) +
+      (isQuote ? 2 : 0);
+    const useMultiCol = !!config.multiColumnMenu && rightColWeight >= 2;
 
     if (useMultiCol) {
       menu.classList.add('tw-menu-multicol');
@@ -1941,7 +1951,7 @@
       e.stopPropagation();
       closeActiveMenu();
       captureThread(currentTweet, {
-        targetCount: threadSelectedCount,
+        targetCount: (count >= 3 && threadSelectedCount < count) ? threadSelectedCount : null,
         mode: threadSelectedMode
       });
     };
@@ -2694,19 +2704,19 @@
       return false;
     };
 
-    // 1. Direct selector match (2026 auto-translation settings gear & legacy testid)
+    // 1. Direct selector match (2026 auto-translation settings gear, rate translation thumbs, & legacy testid)
     const directTargets = rootEl.querySelectorAll(
-      '[data-testid="tweetTranslation"], button[aria-label="About automatic translation"], button[aria-label*="automatic translation" i], button[aria-label*="автоматическ" i][aria-label*="перевод" i]'
+      '[data-testid="tweetTranslation"], button[aria-label="About automatic translation"], button[aria-label*="automatic translation" i], button[aria-label*="rate this translation" i], button[aria-label*="rate translation" i], button[aria-label*="good translation" i], button[aria-label*="bad translation" i], button[aria-label*="автоматическ" i][aria-label*="перевод" i], button[aria-label*="оцен" i][aria-label*="перевод" i]'
     );
     for (const el of directTargets) {
       if (isInsideProtectedContent(el)) continue;
       hideFn(findCompactBadgeRow(el));
     }
 
-    // 2. Text-based match inside tweets (covers "Show translation", "Translated from ...", "Show original", Russian/legacy variants, and quoted tweets)
+    // 2. Text-based match inside tweets (covers "Show translation", "Translated from ...", "Rate this translation", "Show original", Russian/legacy variants, and quoted tweets)
     const scope = (rootEl.tagName === 'ARTICLE')
-      ? rootEl.querySelectorAll('button, div[role="button"], span')
-      : rootEl.querySelectorAll('article button, article div[role="button"], article span');
+      ? rootEl.querySelectorAll('button, div[role="button"], span, div')
+      : rootEl.querySelectorAll('article button, article div[role="button"], article span, article div');
 
     for (const el of scope) {
       if (el.children.length > 3) continue;
@@ -2721,13 +2731,18 @@
         txt === 'hide translation' ||
         txt.startsWith('translated from ') ||
         txt.startsWith('translated by ') ||
+        txt.startsWith('rate this translation') ||
+        txt.startsWith('rate translation') ||
+        txt.startsWith('was this translation') ||
         txt === 'показать перевод' ||
         txt === 'перевести пост' ||
         txt === 'перевести твит' ||
         txt === 'показать оригинал' ||
         txt === 'скрыть перевод' ||
         txt.startsWith('переведено с ') ||
-        txt.startsWith('перевод с ')
+        txt.startsWith('перевод с ') ||
+        txt.startsWith('оценить перевод') ||
+        txt.startsWith('оцените перевод')
       );
       if (!isTranslationLabel) continue;
       if (isInsideProtectedContent(el)) continue;
@@ -3387,10 +3402,12 @@
         }
       }
 
-      // Safety guarantee: bottomY must never cut off visible media or quote cards regardless of hideActionBar
+      // Safety guarantee: bottomY must never cut off visible main-tweet media regardless of hideActionBar
+      // (strictly skip media inside quoteCard so overflow-hidden quoteCrop 50%/75%/text never pushes bottomY into replies below!)
       const allVisibleMedias = tweetEl.querySelectorAll('video, [data-testid="videoComponent"], [data-testid="videoPlayer"], [data-testid="tweetPhoto"], [data-engagement-action="media"]');
       for (const m of allVisibleMedias) {
         if (!m.__tw_local_hidden && !m.__tw_hidden && m.offsetParent !== null) {
+          if (quoteCard && quoteCard.contains(m)) continue;
           if (m.closest('form, textarea, [data-testid="tweetButtonInline"], [data-testid="inline-reply-composer"], div.-mx-horizontal, div.sm\\:flex')) continue;
           const mr = m.getBoundingClientRect();
           if (mr.height > 10 && mr.bottom > bottomY && mr.bottom < composerTop) {
@@ -5354,25 +5371,10 @@
           break;
         }
 
-        // If targetCount is specified and we haven't reached targetCount tweets yet, keep capturing!
-        if (targetCount && tweetCanvases.length < targetCount) {
-          // Continue to next tweet in conversation
-        } else if (reachedFocal && reachedOrigin) {
-          await sleep(80);
-          const afterTweets = getAllTweetElements();
-          const curIdx = afterTweets.indexOf(currentTweet);
-          let hasContinuation = false;
-
-          if (curIdx >= 0 && curIdx + 1 < afterTweets.length) {
-            const nextT = afterTweets[curIdx + 1];
-            if (focalAuthor && getAuthorHandle(nextT) === focalAuthor) {
-              hasContinuation = true;
-            }
-          }
-
-          if (!hasContinuation) {
-            break; // Finished the thread!
-          }
+        // Stop cleanly once we have captured up to both the focal post and the clicked origin tweet
+        // (do not pull in stray replies or later self-replies below the focal post)
+        if (reachedFocal && reachedOrigin) {
+          break;
         }
       }
 

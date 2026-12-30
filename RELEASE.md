@@ -1,4 +1,4 @@
-# Release v1.4.0 — Changes Since v1.2.2
+# Release v1.4.1 — Changes Since v1.2.2
 
 [Русский](#русский) | [English](#english)
 
@@ -9,9 +9,15 @@
 
 Крупное обновление с полным переходом на новую вёрстку X/Twitter 2026 (Tailwind CSS + Base UI), исправлением всех багов скриншотов, веток и записи видео, а также оптимизацией производительности.
 
-### Главные изменения (v1.2.3 → v1.4.0)
+### Главные изменения (v1.2.3 → v1.4.1)
 
-#### 0. Новое в v1.4.0 (26.12.2026)
+#### 0. Новое в v1.4.1 (28.12.2026)
+- **Фикс обрезки цитаты (50%/75%) и каруселей внутри цитат**: при обрезке цитаты скриншот больше не захватывает комментарий снизу, а «Развернуть карусель» работает только для карусели самого поста (не трогая вложенную цитату).
+- **Скрытие «Rate this translation» и фикс «Субтитров» на фото-постах**: строка оценки перевода (`👍 👎`) скрывается со скриншотов, а на постах только с картинками больше не появляются ложные пункты «Субтитры на видео» и «Запись видео / GIF».
+- **Умный двухколоночный режим меню**: меню остаётся в 1 колонку, если справа только 1 галочка (без пустого места), и переходит в 2 колонки при 2+ опциях или ползунке цитаты.
+- **Точная остановка ветки**: `captureThread()` и `countThreadTweets()` останавливаются ровно на открытом/выбранном посте и больше не захватывают лишние ответы того же автора ниже него.
+
+#### 0.1. v1.4.0 (26.12.2026)
 - **Экспериментальное разворачивание карусели фото (`ЭКСП`)**: тоггл в попапе и прямо в меню твита собирает все 2, 3, 4+ картинок из слайдера X 2026 в выровненные по высоте ряды (Justified Row Layout — без чёрных пустот и обрезки, 7-е фото строго по центру), без стрелок и наложения на соседние посты ленты.
 - **Меню твита в два столбца**: новая галочка в настройках делит выпадающее меню у поста на 2 компактные колонки для небольших экранов (`1366×768`).
 - **Бесшовная склейка высоких постов и захват даты**: устранены 1px субпиксельные швы между слайсами и исправлена обрезка даты под высокими постами с 5+ фото.
@@ -52,9 +58,15 @@
 
 Major release adapting the extension to the 2026 X/Twitter layout (Tailwind CSS + Base UI), fixing screenshot, thread stitching, and video recording issues, and improving overall performance and stability.
 
-### Highlights (v1.2.3 → v1.4.0)
+### Highlights (v1.2.3 → v1.4.1)
 
-#### 0. New in v1.4.0 (2026-12-26)
+#### 0. New in v1.4.1 (2026-12-28)
+- **Fixed Quote-Crop Reply Leak & Excluded Quote-Card Carousels**: cropping a quote (`50%`/`75%`/`Text`) no longer leaks replies below the post into the screenshot, and `"Expand carousel"` now applies only to the post's own carousel (ignoring nested quote cards).
+- **Hidden `"Rate this translation"` & Fixed Photo-Only Video Detection**: hides `"Rate this translation: 👍 👎"` rows during capture and stops photo-only posts from falsely showing `"Subtitles on video"` / `"Record video / GIF"`.
+- **Smarter Two-Column Menu**: stays single-column when only 1 option toggle is present (avoiding an empty right half), switching to 2 columns only when 2+ toggles or a quote crop slider are shown.
+- **Exact Thread Stop Boundary**: `captureThread()` and `countThreadTweets()` now stop cleanly at the opened/clicked post without pulling in stray self-replies below the focal tweet.
+
+#### 0.1. v1.4.0 (2026-12-26)
 - **Experimental Photo Carousel Expansion (`EXP`)**: toggle in popup settings and inline inside carousel tweet menus expands all 2, 3, 4+ images from X 2026 horizontal carousels using Justified Row Layout (equal row heights, zero black voids, centered 7th/trailing photo) without arrows or feed-row overlap.
 - **Two-Column Compact Tweet Menu**: new toggle in settings splits the post dropdown into 2 side-by-side columns so it fits cleanly on `1366×768` screens.
 - **Seamless Tall-Post Slicing & Date Capture**: eliminated 1px subpixel seams between vertical slices and guaranteed bottom date-row capture under tall 5+ photo carousels.
